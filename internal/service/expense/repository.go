@@ -27,6 +27,10 @@ type AccountingRepo interface {
 	RecordTransfer(ctx context.Context, trip domain.Trip, transfer domain.Transfer, day time.Time) error
 	Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error)
 	UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error)
+	// ReceiptImage is the bytes of the expense's first receipt.
+	ReceiptImage(ctx context.Context, trip domain.Trip, id string) ([]byte, error)
+	// AttachReceipt links an uploaded file to an expense, keeping the receipts it has.
+	AttachReceipt(ctx context.Context, trip domain.Trip, id, fileID string) error
 }
 
 type ExchangeRateFetcher interface {

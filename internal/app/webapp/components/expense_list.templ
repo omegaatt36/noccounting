@@ -14,6 +14,8 @@ type ExpenseRow struct {
 	Meta   string
 	Amount string
 	Edit   string
+	// HasReceipt marks a row whose receipt photo the edit form can show.
+	HasReceipt bool
 }
 
 type ExpenseDay struct {
@@ -146,7 +148,13 @@ templ ExpenseList(v ExpenseListView) {
 								>
 									<span class="w-7 text-center text-lg" aria-hidden="true">{ row.Emoji }</span>
 									<span class="flex-1 min-w-0">
-										<span class="block text-sm font-medium truncate">{ row.Name }</span>
+										<span class="flex items-center gap-1 text-sm font-medium">
+											<span class="truncate">{ row.Name }</span>
+											if row.HasReceipt {
+												<span class="inline-flex shrink-0 text-muted-foreground" aria-label="有收據照片">@icon.ReceiptText(icon.Props{Size: 12})
+</span>
+											}
+										</span>
 										if row.Meta != "" {
 											<span class="block text-xs text-muted-foreground truncate">{ row.Meta }</span>
 										}

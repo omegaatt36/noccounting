@@ -76,6 +76,14 @@ func (r *Repo) Members(ctx context.Context, trip domain.Trip) ([]domain.Member, 
 	return r.forTrip(trip).Members(ctx)
 }
 
+func (r *Repo) ReceiptImage(ctx context.Context, trip domain.Trip, id string) ([]byte, error) {
+	return r.forTrip(trip).ReceiptImage(ctx, id)
+}
+
+func (r *Repo) AttachReceipt(ctx context.Context, trip domain.Trip, id, fileID string) error {
+	return r.forTrip(trip).AttachReceipt(ctx, id, fileID)
+}
+
 func (r *Repo) UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error) {
 	return r.forTrip(trip).UploadFile(ctx, filePath)
 }

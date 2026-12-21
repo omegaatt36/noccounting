@@ -78,6 +78,14 @@ func (m *spyAccountingRepo) RecordTransfer(context.Context, domain.Trip, domain.
 	return nil
 }
 
+func (m *spyAccountingRepo) ReceiptImage(context.Context, domain.Trip, string) ([]byte, error) {
+	return nil, errors.New("no receipt")
+}
+
+func (m *spyAccountingRepo) AttachReceipt(context.Context, domain.Trip, string, string) error {
+	return nil
+}
+
 func (m *spyAccountingRepo) Settlement(_ context.Context, _ domain.Trip) (*domain.Settlement, error) {
 	return m.settlement, nil
 }
@@ -631,6 +639,14 @@ func (m *spyPartialFailRepo) DeleteExpense(_ context.Context, _ domain.Trip, _ s
 }
 
 func (m *spyPartialFailRepo) RecordTransfer(context.Context, domain.Trip, domain.Transfer, time.Time) error {
+	return nil
+}
+
+func (m *spyPartialFailRepo) ReceiptImage(context.Context, domain.Trip, string) ([]byte, error) {
+	return nil, errors.New("no receipt")
+}
+
+func (m *spyPartialFailRepo) AttachReceipt(context.Context, domain.Trip, string, string) error {
 	return nil
 }
 

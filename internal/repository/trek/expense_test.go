@@ -77,6 +77,9 @@ type createStub struct {
 	rows         map[int64]*itemRow
 	written      bool
 
+	// download is what GET on a trip file answers.
+	download string
+
 	fileStatus int
 	fileBody   string
 	fileOnCall map[int]stubAnswer
@@ -134,6 +137,9 @@ func (s *createStub) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.reply, s.createdLocked(payload))
 	case r.URL.Path == "/api/trips/3/budget" && r.Method == http.MethodGet:
 		writeJSON(w, s.readStatus, s.listingLocked())
+	case strings.HasPrefix(r.URL.Path, "/api/trips/3/files/") && r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte(s.download))
 	case r.URL.Path == "/api/trips/3/budget/settlements" && r.Method == http.MethodPost:
 		writeJSON(w, http.StatusCreated, `{"settlement":{"id":1,"trip_id":3,"from_user_id":8,"to_user_id":3,"amount":1500}}`)
 	case strings.HasPrefix(r.URL.Path, "/api/trips/3/budget/"):

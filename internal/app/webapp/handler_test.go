@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,9 +32,12 @@ type stubAccountingRepo struct {
 	transfers    []domain.Transfer
 	transferKeys []string
 	transferErr  error
-	queries      int
-	uploads      int
-	uploadErr    error
+	// receipts are the stored receipt images by expense id; attached records each id a file was linked to.
+	receipts  map[string][]byte
+	attached  []string
+	queries   int
+	uploads   int
+	uploadErr error
 }
 
 func (m *stubAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
@@ -86,6 +90,19 @@ func (m *stubAccountingRepo) RecordTransfer(ctx context.Context, _ domain.Trip, 
 	}
 	m.transfers = append(m.transfers, transfer)
 	m.transferKeys = append(m.transferKeys, idempotency.Key(ctx))
+	return nil
+}
+
+func (m *stubAccountingRepo) ReceiptImage(_ context.Context, _ domain.Trip, id string) ([]byte, error) {
+	image, ok := m.receipts[id]
+	if !ok {
+		return nil, errors.New("no receipt")
+	}
+	return image, nil
+}
+
+func (m *stubAccountingRepo) AttachReceipt(_ context.Context, _ domain.Trip, id, fileID string) error {
+	m.attached = append(m.attached, id+":"+fileID)
 	return nil
 }
 
@@ -599,6 +616,7 @@ func TestRegisterRoutes(t *testing.T) {
 		"POST /api/settlement/transfer",
 		"GET /partial/expenses",
 		"GET /api/export/csv",
+		"GET /api/expense/receipt",
 	}
 
 	for _, route := range routes {

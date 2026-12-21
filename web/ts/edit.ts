@@ -6,6 +6,7 @@ import { confirmAction, haptic, setMainButtonText } from "./telegram.js";
 import type { TelegramContext } from "./telegram.js";
 import { showToast } from "./toast.js";
 import { switchView } from "./navigation.js";
+import { shrinkReceipt } from "./form.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -20,6 +21,7 @@ interface EditData {
   paid_by: string;
   participants: string[];
   shopped_at: string;
+  has_receipt: boolean;
 }
 
 // A payer outside the user mapping has no entry in the picker. This one stands
@@ -38,6 +40,55 @@ function setEditMode(editing: boolean, ctx: TelegramContext): void {
   setMainButtonText(ctx, label);
   $("edit-bar")?.classList.toggle("hidden", !editing);
   $("receipt-row")?.classList.toggle("hidden", editing);
+  $("receipt-edit-row")?.classList.toggle("hidden", !editing);
+}
+
+// showReceipt loads the expense's receipt photo through the server, which
+// fetches it from TREK; with none it hides the picture and leaves the button.
+function showReceipt(ctx: TelegramContext, id: string, hasReceipt: boolean): void {
+  const preview = $("receipt-preview") as HTMLImageElement | null;
+  if (!preview) return;
+  if (!hasReceipt || !id) {
+    preview.classList.add("hidden");
+    preview.removeAttribute("src");
+    return;
+  }
+  // The query changes after an upload, so the new photo is not served from cache.
+  preview.src = apiUrl("/api/expense/receipt", ctx, { id, trip_id: tripId(), v: String(Date.now()) });
+  preview.classList.remove("hidden");
+}
+
+async function attachReceipt(ctx: TelegramContext, file: File): Promise<void> {
+  const id = editingId();
+  if (!id) return;
+  const indicator = $("receipt-attach-indicator");
+  indicator?.classList.remove("hidden");
+  try {
+    const form = new FormData();
+    form.append("receipt", await shrinkReceipt(file), "receipt.jpg");
+    form.append("id", id);
+    if (ctx.initData) form.append("init_data", ctx.initData);
+    form.append("trip_id", tripId());
+    const res = await fetch("/api/expense/receipt", { method: "POST", body: form });
+    const data = (await res.json()) as { success?: boolean; error?: string };
+    if (!res.ok || !data.success) {
+      haptic(ctx, "notification", "error");
+      showToast("附上失敗", data.error || "附上收據失敗，請稍後再試");
+      return;
+    }
+  } catch (e) {
+    console.error("Failed to attach the receipt:", e);
+    haptic(ctx, "notification", "error");
+    showToast("附上失敗", "附上收據失敗，請稍後再試");
+    return;
+  } finally {
+    indicator?.classList.add("hidden");
+  }
+  haptic(ctx, "notification", "success");
+  showToast("已附上收據", "", "success");
+  showReceipt(ctx, id, true);
+  // The list redraws so the row shows that it now has a receipt.
+  document.dispatchEvent(new CustomEvent("expense-saved"));
 }
 
 function fill(data: EditData): void {
@@ -86,6 +137,7 @@ function fill(data: EditData): void {
 function enterEdit(ctx: TelegramContext, data: EditData): void {
   fill(data);
   setEditMode(true, ctx);
+  showReceipt(ctx, data.id, data.has_receipt);
   switchView("form");
 }
 
@@ -94,6 +146,7 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
   if (id) id.value = "";
   clearFields();
   setEditMode(false, ctx);
+  showReceipt(ctx, "", false);
 
   const rate = $("exchange-rate-input") as HTMLInputElement | null;
   if (rate) rate.value = "";
@@ -141,6 +194,13 @@ export function setupEdit(ctx: TelegramContext): void {
     } else if (target?.closest('[data-action="delete-expense"]')) {
       void deleteExpense(ctx);
     }
+  });
+
+  const attachInput = $("receipt-attach-input") as HTMLInputElement | null;
+  attachInput?.addEventListener("change", () => {
+    const file = attachInput.files?.[0];
+    attachInput.value = "";
+    if (file) void attachReceipt(ctx, file);
   });
 
   document.addEventListener("expense-edited", () => {

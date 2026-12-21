@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -118,6 +119,14 @@ func (r *inMemoryAccountingRepo) DeleteExpense(_ context.Context, _ domain.Trip,
 }
 
 func (r *inMemoryAccountingRepo) RecordTransfer(context.Context, domain.Trip, domain.Transfer, time.Time) error {
+	return nil
+}
+
+func (r *inMemoryAccountingRepo) ReceiptImage(context.Context, domain.Trip, string) ([]byte, error) {
+	return nil, errors.New("no receipt")
+}
+
+func (r *inMemoryAccountingRepo) AttachReceipt(context.Context, domain.Trip, string, string) error {
 	return nil
 }
 

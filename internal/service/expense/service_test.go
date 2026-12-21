@@ -56,6 +56,14 @@ func (m *spyRepo) DeleteExpense(_ context.Context, trip domain.Trip, id string) 
 	return nil
 }
 
+func (m *spyRepo) ReceiptImage(context.Context, domain.Trip, string) ([]byte, error) {
+	return nil, errors.New("no receipt")
+}
+
+func (m *spyRepo) AttachReceipt(context.Context, domain.Trip, string, string) error {
+	return nil
+}
+
 func (m *spyRepo) Settlement(_ context.Context, trip domain.Trip) (*domain.Settlement, error) {
 	m.opened = append(m.opened, trip)
 	if m.settlement != nil {

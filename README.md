@@ -31,7 +31,7 @@ task run
 ```
 
 - Add the bot's TREK service account to a trip, then send `/trip` to pick it.
-- Open the Mini App to log expenses, or send a receipt photo to the bot. Its tabs are 記帳 (log), 明細 (search, filter, edit or delete), 統計 (spending by category, method, day and payer) and 結算 (who owes whom, with 記下已轉帳 to record a suggested transfer as paid in TREK).
+- Open the Mini App to log expenses, or send a receipt photo to the bot. Its tabs are 記帳 (log), 明細 (search, filter, edit or delete, and see or add a receipt photo), 統計 (spending by category, method, day and payer) and 結算 (who owes whom, with 記下已轉帳 to record a suggested transfer as paid in TREK).
 - Send `/summary` to see who owes whom in the chat.
 
 ## Commands
