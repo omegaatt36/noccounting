@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -43,6 +44,7 @@ func (m *spyAccountingRepo) CreateExpense(_ context.Context, selected domain.Tri
 	}
 	m.trips = append(m.trips, selected)
 	m.createdExpenses = append(m.createdExpenses, expense)
+	expense.ID = fmt.Sprintf("exp-%d", len(m.createdExpenses))
 	return nil
 }
 
@@ -134,15 +136,43 @@ type spyBotAPI struct {
 	fileReader io.ReadCloser
 	fileErr    error
 	editCalls  int
+	// sent and edited are the texts the bot posted or put on an existing message, in order.
+	sent   []any
+	edited []any
+	// markups are the keyboards passed to Edit, nil where an edit dropped the buttons.
+	markups []*tele.ReplyMarkup
+}
+
+func (m *spyBotAPI) Send(_ tele.Recipient, what any, _ ...any) (*tele.Message, error) {
+	m.sent = append(m.sent, what)
+	text, _ := what.(string)
+	return &tele.Message{ID: len(m.sent), Text: text}, nil
 }
 
 func (m *spyBotAPI) File(_ *tele.File) (io.ReadCloser, error) {
 	return m.fileReader, m.fileErr
 }
 
-func (m *spyBotAPI) Edit(_ tele.Editable, _ any, _ ...any) (*tele.Message, error) {
+func (m *spyBotAPI) Edit(_ tele.Editable, what any, opts ...any) (*tele.Message, error) {
 	m.editCalls++
+	m.edited = append(m.edited, what)
+	var markup *tele.ReplyMarkup
+	for _, opt := range opts {
+		if kb, ok := opt.(*tele.ReplyMarkup); ok {
+			markup = kb
+		}
+	}
+	m.markups = append(m.markups, markup)
 	return &tele.Message{}, nil
+}
+
+// lastEdit is the text of the most recent edit, or "" when nothing was edited.
+func (m *spyBotAPI) lastEdit() string {
+	if len(m.edited) == 0 {
+		return ""
+	}
+	text, _ := m.edited[len(m.edited)-1].(string)
+	return text
 }
 
 type spyContext struct {
@@ -161,12 +191,13 @@ type spyContext struct {
 	args      []string
 }
 
-func (m *spyContext) Bot() tele.API            { return m.bot }
-func (m *spyContext) Update() tele.Update      { return tele.Update{} }
-func (m *spyContext) Message() *tele.Message   { return m.message }
-func (m *spyContext) Callback() *tele.Callback { return m.callback }
-func (m *spyContext) Sender() *tele.User       { return m.sender }
-func (m *spyContext) Args() []string           { return m.args }
+func (m *spyContext) Bot() tele.API             { return m.bot }
+func (m *spyContext) Update() tele.Update       { return tele.Update{} }
+func (m *spyContext) Message() *tele.Message    { return m.message }
+func (m *spyContext) Callback() *tele.Callback  { return m.callback }
+func (m *spyContext) Sender() *tele.User        { return m.sender }
+func (m *spyContext) Recipient() tele.Recipient { return m.sender }
+func (m *spyContext) Args() []string            { return m.args }
 
 func (m *spyContext) Text() string {
 	if m.message != nil {
@@ -491,13 +522,13 @@ func TestHandlePhoto_AnalyzerFails_ReturnsErrorMessage(t *testing.T) {
 	}
 
 	found := false
-	for _, msg := range photoCtx.sentMsgs {
+	for _, msg := range shownBy(photoCtx) {
 		if s, ok := msg.(string); ok && strings.Contains(s, "無法辨識收據") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("expected analysis failure message, got %v", photoCtx.sentMsgs)
+		t.Errorf("expected analysis failure message, got %v", shownBy(photoCtx))
 	}
 
 	if len(repo.createdExpenses) != 0 {
@@ -546,7 +577,7 @@ func TestHandlePhoto_ThenSplit_PartialFailure(t *testing.T) {
 	}
 
 	var report string
-	for _, msg := range callbackCtx.sentMsgs {
+	for _, msg := range shownBy(callbackCtx) {
 		if text, ok := msg.(string); ok {
 			report = text
 		}
@@ -694,13 +725,13 @@ func TestHandlePhoto_FileDownloadFails_ReturnsError(t *testing.T) {
 	}
 
 	found := false
-	for _, msg := range photoCtx.sentMsgs {
+	for _, msg := range shownBy(photoCtx) {
 		if s, ok := msg.(string); ok && s == "❌ 無法下載照片" {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("expected download failure message, got %v", photoCtx.sentMsgs)
+		t.Errorf("expected download failure message, got %v", shownBy(photoCtx))
 	}
 
 	if len(repo.createdExpenses) != 0 {
@@ -750,7 +781,8 @@ func TestHandlePhoto_ThenSingle_UploadFails_StillCreatesExpenseWithoutReceiptURL
 		t.Errorf("expected Price 1280, got %d", exp.Price)
 	}
 
-	last, _ := callbackCtx.sentMsgs[len(callbackCtx.sentMsgs)-1].(string)
+	all := shownBy(callbackCtx)
+	last, _ := all[len(all)-1].(string)
 	if !strings.Contains(last, "收據圖片上傳失敗") {
 		t.Errorf("reply %q does not say the receipt image was not attached", last)
 	}
@@ -837,13 +869,13 @@ func TestHandlePhoto_ThenSingle_CreateExpenseFails_ReturnsError(t *testing.T) {
 	}
 
 	found := false
-	for _, msg := range callbackCtx.sentMsgs {
-		if s, ok := msg.(string); ok && s == "❌ 新增失敗，請稍後再試" {
+	for _, msg := range shownBy(callbackCtx) {
+		if s, ok := msg.(string); ok && strings.HasSuffix(s, "❌ 新增失敗，請稍後再試") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("expected create failure message, got %v", callbackCtx.sentMsgs)
+		t.Errorf("expected create failure message, got %v", shownBy(callbackCtx))
 	}
 
 	if len(repo.createdExpenses) != 0 {
@@ -889,13 +921,13 @@ func TestHandlePhoto_ThenSingle_GetUserFails_ReturnsError(t *testing.T) {
 	}
 
 	found := false
-	for _, msg := range callbackCtx.sentMsgs {
-		if s, ok := msg.(string); ok && s == "❌ 無法取得用戶資訊" {
+	for _, msg := range shownBy(callbackCtx) {
+		if s, ok := msg.(string); ok && strings.HasSuffix(s, "❌ 無法取得用戶資訊") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("expected user lookup failure message, got %v", callbackCtx.sentMsgs)
+		t.Errorf("expected user lookup failure message, got %v", shownBy(callbackCtx))
 	}
 
 	if len(repo.createdExpenses) != 0 {
@@ -1166,7 +1198,8 @@ func TestHandlePhoto_FilesUnderThePrintedDay(t *testing.T) {
 	if err := h.handlePhoto(photoCtx); err != nil {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
-	shown, _ := photoCtx.sentMsgs[len(photoCtx.sentMsgs)-1].(string)
+	all := shownBy(photoCtx)
+	shown, _ := all[len(all)-1].(string)
 	if !strings.Contains(shown, analysis.Date.Format("2006/01/02")) {
 		t.Errorf("confirmation %q does not show the day it will file under", shown)
 	}
@@ -1226,4 +1259,15 @@ func TestHandleReceiptCallback_ToggleMethodChangesOnlyThatReceipt(t *testing.T) 
 	if got := repo.createdExpenses[1].Method; got != domain.PaymentMethodCash {
 		t.Errorf("dinner filed as %q, want it left as read", got)
 	}
+}
+
+// shownBy is every text the handler put in front of the person: new messages
+// through the context or the bot, and edits to an existing one.
+func shownBy(ctx *spyContext) []any {
+	shown := append([]any{}, ctx.sentMsgs...)
+	if api, ok := ctx.bot.(*spyBotAPI); ok {
+		shown = append(shown, api.sent...)
+		shown = append(shown, api.edited...)
+	}
+	return shown
 }

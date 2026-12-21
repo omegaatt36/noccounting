@@ -29,6 +29,7 @@ type Handler struct {
 	webAppURL      string
 	convManager    *ConversationManager
 	receipts       *PendingReceipts
+	filed          *FiledReceipts
 }
 
 func NewHandler(
@@ -44,6 +45,7 @@ func NewHandler(
 		webAppURL:      webAppURL,
 		convManager:    NewConversationManager(),
 		receipts:       NewPendingReceipts(),
+		filed:          NewFiledReceipts(),
 	}
 }
 
@@ -353,23 +355,26 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		return nil
 	}
 
-	if err := c.Send("🔍 正在分析收據..."); err != nil {
+	// The status line is edited into the receipt card, so a photo leaves one message in the chat.
+	status, err := c.Bot().Send(c.Recipient(), "🔍 正在分析收據...")
+	if err != nil {
 		slog.Warn("Failed to send analysis message", "error", err)
+		status = nil
 	}
 
 	reader, err := c.Bot().File(&photo.File)
 	if err != nil {
 		slog.Error("Failed to download photo", "error", err)
-		return c.Send("❌ 無法下載照片")
+		return show(c, status, "❌ 無法下載照片")
 	}
 
 	imageData, err := io.ReadAll(reader)
 	if err != nil {
 		slog.Error("Failed to read photo data", "error", err)
-		return c.Send("❌ 無法讀取照片")
+		return show(c, status, "❌ 無法讀取照片")
 	}
 	if len(imageData) == 0 {
-		return c.Send("❌ 無法讀取照片")
+		return show(c, status, "❌ 無法讀取照片")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
@@ -381,9 +386,9 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 	if err != nil {
 		slog.Error("Receipt analysis failed", "error", err)
 		if errors.Is(err, domain.ErrUnsupportedCurrency) {
-			return c.Send("❌ 收據的幣別不是 TWD 或 JPY，請使用 Mini App 手動新增")
+			return show(c, status, "❌ 收據的幣別不是 TWD 或 JPY，請使用 Mini App 手動新增")
 		}
-		return c.Send("❌ 無法辨識收據，請使用 Mini App 手動新增")
+		return show(c, status, "❌ 無法辨識收據，請使用 Mini App 手動新增")
 	}
 
 	receipt := &PendingReceipt{
@@ -395,11 +400,24 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 	// The count above is checked before the photo is read; photos of one album
 	// pass it together, so the store has the last word.
 	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
-		return c.Send(fmt.Sprintf("⚠️ 已有 %d 張收據待確認，這張沒有記下，請先處理後再傳", maxPendingReceipts))
+		return show(c, status, fmt.Sprintf("⚠️ 已有 %d 張收據待確認，這張沒有記下，請先處理後再傳", maxPendingReceipts))
 	}
 
 	msg, keyboard := h.renderReceiptMessage(receipt)
-	return c.Send(msg, keyboard)
+	return show(c, status, msg, keyboard)
+}
+
+// show puts what on msg when there is one, and sends it as a new message when
+// there is none or Telegram refuses the edit, so the reply is never lost.
+func show(c tele.Context, msg *tele.Message, what any, opts ...any) error {
+	if msg != nil {
+		_, err := c.Bot().Edit(msg, what, opts...)
+		if err == nil {
+			return nil
+		}
+		slog.Warn("Failed to edit message; sending a new one", "error", err)
+	}
+	return c.Send(what, opts...)
 }
 
 func (h *Handler) handleText(c tele.Context) error {
@@ -449,6 +467,10 @@ func (h *Handler) handleCallback(c tele.Context) error {
 
 	if strings.HasPrefix(data, "receipt|") {
 		return h.handleReceiptCallback(c, data)
+	}
+
+	if strings.HasPrefix(data, "filed|") {
+		return h.handleFiledCallback(c, data)
 	}
 
 	if state == nil {
@@ -529,22 +551,14 @@ func (h *Handler) handleEditSelectCallback(c tele.Context, data string) error {
 		return c.Respond(&tele.CallbackResponse{Text: "讀取旅行失敗"})
 	}
 
-	limit := 20
-	expenses, err := h.expenseService.QueryExpensesWithFilter(ctx, current, expense.ExpenseFilter{Limit: &limit})
+	// Looked up by id rather than among the latest few, since a receipt card can
+	// name an expense filed under an earlier day.
+	targetExpense, err := h.expenseService.GetExpense(ctx, current, expenseID)
+	if errors.Is(err, domain.ErrExpenseNotFound) {
+		return c.Respond(&tele.CallbackResponse{Text: "找不到該消費記錄"})
+	}
 	if err != nil {
 		return c.Respond(&tele.CallbackResponse{Text: "查詢失敗"})
-	}
-
-	var targetExpense *domain.Expense
-	for i := range expenses {
-		if expenses[i].ID == expenseID {
-			targetExpense = &expenses[i]
-			break
-		}
-	}
-
-	if targetExpense == nil {
-		return c.Respond(&tele.CallbackResponse{Text: "找不到該消費記錄"})
 	}
 
 	h.convManager.StartEditFlow(c.Sender().ID, current, targetExpense)
@@ -763,11 +777,8 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		if h.receipts.Take(userID, id) == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
-		if msg := c.Message(); msg != nil {
-			_, _ = c.Bot().Edit(msg, msg.Text)
-		}
 		_ = c.Respond(&tele.CallbackResponse{Text: "已取消"})
-		return c.Send("❌ 已取消這張收據")
+		return show(c, c.Message(), withNote(c.Message(), "❌ 已取消這張收據"))
 
 	case "toggle_method":
 		var (
@@ -797,9 +808,6 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		if receipt == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
-		if msg := c.Message(); msg != nil {
-			_, _ = c.Bot().Edit(msg, msg.Text)
-		}
 		return h.fileReceipt(c, receipt, action == "split")
 	}
 
@@ -820,17 +828,20 @@ func nextPaymentMethod(current domain.PaymentMethod) domain.PaymentMethod {
 	return domain.PaymentMethodCash
 }
 
+// fileReceipt turns the receipt's card into what was filed, with buttons to edit
+// or undo it, so the outcome sits where the choice was made.
 func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
+	card := c.Message()
 	telegramUserID := c.Sender().ID
 	u, err := h.userService.GetUser(domain.GetUserRequest{
 		TelegramID: &telegramUserID,
 	})
 	if err != nil {
 		_ = c.Respond(&tele.CallbackResponse{Text: "取得用戶失敗"})
-		return c.Send("❌ 無法取得用戶資訊")
+		return show(c, card, withNote(card, "❌ 無法取得用戶資訊"))
 	}
 
 	analysis := receipt.Analysis
@@ -848,7 +859,7 @@ func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split boo
 	if err != nil {
 		slog.Error("Failed to create expense from receipt", "error", err, "split", split)
 		_ = c.Respond(&tele.CallbackResponse{Text: "新增失敗"})
-		return c.Send(writeFailure(err, "❌ 新增失敗，請稍後再試"))
+		return show(c, card, withNote(card, writeFailure(err, "❌ 新增失敗，請稍後再試")))
 	}
 
 	_ = c.Respond(&tele.CallbackResponse{Text: "新增成功！"})
@@ -868,7 +879,161 @@ func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split boo
 	if result.ReceiptMissing {
 		msg += "\n\n⚠️ 收據圖片上傳失敗，沒有附在消費上"
 	}
-	return c.Send(msg)
+
+	filed := filedReceipt(receipt.Trip, analysis.Currency, result)
+	if filed == nil {
+		return show(c, card, msg)
+	}
+	h.filed.Put(telegramUserID, receipt.ID, filed)
+	return show(c, card, msg, filedKeyboard(receipt.ID, filed))
+}
+
+// filedReceipt is nil when TREK named no expense, which leaves nothing for the buttons to act on.
+func filedReceipt(trip domain.Trip, currency domain.Currency, result expense.ReceiptResult) *FiledReceipt {
+	if len(result.ExpenseIDs) != len(result.Filed) {
+		return nil
+	}
+	filed := &FiledReceipt{Trip: trip}
+	for i, item := range result.Filed {
+		if result.ExpenseIDs[i] == "" {
+			return nil
+		}
+		filed.Expenses = append(filed.Expenses, domain.Expense{
+			ID:       result.ExpenseIDs[i],
+			Name:     item.Name,
+			Price:    uint64(item.Price),
+			Currency: currency,
+		})
+	}
+	if len(filed.Expenses) == 0 {
+		return nil
+	}
+	return filed
+}
+
+// filedKeyboard edits a single expense straight away; a split one first asks which line.
+func filedKeyboard(id string, filed *FiledReceipt) *tele.ReplyMarkup {
+	keyboard := &tele.ReplyMarkup{}
+	edit := keyboard.Data("✏️ 編輯", "filed", "edit", id)
+	if len(filed.Expenses) == 1 {
+		edit = keyboard.Data("✏️ 編輯", "edit_select", filed.Expenses[0].ID)
+	}
+	keyboard.Inline(keyboard.Row(edit, keyboard.Data("↩️ 撤銷", "filed", "undo", id)))
+	return keyboard
+}
+
+// withNote keeps the card's text and adds what happened under it; with no card the note stands alone.
+func withNote(card *tele.Message, note string) string {
+	if card == nil || card.Text == "" {
+		return note
+	}
+	return card.Text + "\n\n" + note
+}
+
+// handleFiledCallback acts on a filed receipt's card. Undo asks once more, because
+// TREK deletes for good and the receipt photo would have to be sent again.
+func (h *Handler) handleFiledCallback(c tele.Context, data string) error {
+	parts := strings.Split(data, "|")
+	if len(parts) < 3 {
+		return c.Respond(&tele.CallbackResponse{Text: "無效的選擇"})
+	}
+	action, id := parts[1], parts[2]
+	userID := c.Sender().ID
+	card := c.Message()
+
+	expired := func() error {
+		_ = c.Respond(&tele.CallbackResponse{Text: "已超過可撤銷的時間，請用 /edit"})
+		if card != nil {
+			_, _ = c.Bot().Edit(card, card.Text)
+		}
+		return nil
+	}
+
+	switch action {
+	case "edit":
+		filed := h.filed.Get(userID, id)
+		if filed == nil {
+			return expired()
+		}
+		keyboard := &tele.ReplyMarkup{}
+		rows := make([]tele.Row, 0, len(filed.Expenses))
+		for _, exp := range filed.Expenses {
+			label := truncate(fmt.Sprintf("%s %s", exp.Name, format.Money(exp.Currency, exp.PriceDecimal())), 36)
+			rows = append(rows, keyboard.Row(keyboard.Data(label, "edit_select", exp.ID)))
+		}
+		keyboard.Inline(rows...)
+		_ = c.Respond(&tele.CallbackResponse{})
+		return c.Send("📝 要編輯哪一筆？", keyboard)
+
+	case "undo":
+		filed := h.filed.Get(userID, id)
+		if filed == nil {
+			return expired()
+		}
+		keyboard := &tele.ReplyMarkup{}
+		keyboard.Inline(keyboard.Row(
+			keyboard.Data(fmt.Sprintf("🗑️ 確定撤銷 %d 筆", len(filed.Expenses)), "filed", "undo_confirm", id),
+			keyboard.Data("↩️ 保留", "filed", "keep", id),
+		))
+		_ = c.Respond(&tele.CallbackResponse{})
+		if card == nil {
+			return nil
+		}
+		_, err := c.Bot().Edit(card, card.Text, keyboard)
+		return err
+
+	case "keep":
+		filed := h.filed.Get(userID, id)
+		if filed == nil {
+			return expired()
+		}
+		_ = c.Respond(&tele.CallbackResponse{Text: "已保留"})
+		if card == nil {
+			return nil
+		}
+		_, err := c.Bot().Edit(card, card.Text, filedKeyboard(id, filed))
+		return err
+
+	case "undo_confirm":
+		filed := h.filed.Take(userID, id)
+		if filed == nil {
+			return expired()
+		}
+		return h.undoFiled(c, id, filed)
+	}
+
+	return c.Respond(&tele.CallbackResponse{Text: "未知操作"})
+}
+
+func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	card := c.Message()
+	var kept []domain.Expense
+	for _, exp := range filed.Expenses {
+		if err := h.expenseService.DeleteExpense(ctx, filed.Trip, exp.ID); err != nil {
+			slog.Error("Failed to undo a filed receipt line", "error", err, "expense_id", exp.ID)
+			kept = append(kept, exp)
+		}
+	}
+
+	if len(kept) == 0 {
+		_ = c.Respond(&tele.CallbackResponse{Text: "已撤銷"})
+		return show(c, card, withNote(card, fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses))))
+	}
+
+	// What could not be deleted stays undoable from the same card.
+	remaining := &FiledReceipt{Trip: filed.Trip, Expenses: kept, FiledAt: filed.FiledAt}
+	h.filed.Restore(c.Sender().ID, id, remaining)
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "❌ 有 %d 筆沒刪掉，可以再按一次撤銷：", len(kept))
+	for _, exp := range kept {
+		fmt.Fprintf(&sb, "\n• %s %s", exp.Name, format.Money(exp.Currency, exp.PriceDecimal()))
+	}
+	_ = c.Respond(&tele.CallbackResponse{Text: "撤銷失敗"})
+	return show(c, card, withNote(card, sb.String()), filedKeyboard(id, remaining))
 }
 
 func splitReceiptMessage(trip domain.Trip, analysis *domain.ReceiptAnalysis, result expense.ReceiptResult) string {
