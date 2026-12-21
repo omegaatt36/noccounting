@@ -17,6 +17,9 @@ type TransferRow struct {
 	From   string
 	To     string
 	Amount string
+	// Vals are the button's form fields as JSON: who pays whom, and the key that stops a second tap recording twice.
+	Vals    string
+	Confirm string
 }
 
 type SettlementView struct {
@@ -24,6 +27,9 @@ type SettlementView struct {
 	Balances    []BalanceRow
 	Transfers   []TransferRow
 	Unconverted int
+	// Notice says what the last tap on 記下已轉帳 did; NoticeOK tells success from failure.
+	Notice   string
+	NoticeOK bool
 }
 
 templ SettlementContent(v SettlementView) {
@@ -33,6 +39,14 @@ templ SettlementContent(v SettlementView) {
 </span>
 			{ v.TripTitle }
 		</p>
+		if v.Notice != "" {
+			<p
+				role="status"
+				class={ "text-sm text-center", templ.KV("text-green-800 dark:text-green-400", v.NoticeOK), templ.KV("text-red-700 dark:text-red-400", !v.NoticeOK) }
+			>
+				{ v.Notice }
+			</p>
+		}
 		if len(v.Balances) == 0 {
 			<div class="flex flex-col items-center gap-2 py-10 text-center">
 				<span aria-hidden="true" class="inline-flex text-accent">@icon.PartyPopper(icon.Props{Size: 32})
@@ -67,7 +81,21 @@ templ SettlementContent(v SettlementView) {
 </span>
 									{ transfer.To }
 								</span>
-								<span class="font-medium tabular-nums">{ transfer.Amount }</span>
+								<span class="flex items-center gap-2">
+									<span class="font-medium tabular-nums">{ transfer.Amount }</span>
+									<button
+										type="button"
+										class="rounded-md border border-border px-2 py-1 text-xs text-foreground hover:bg-muted"
+										hx-post="/api/settlement/transfer"
+										hx-vals={ transfer.Vals }
+										hx-confirm={ transfer.Confirm }
+										hx-target="#settle-host"
+										hx-swap="innerHTML"
+										aria-label={ "記下 " + transfer.From + " 已付給 " + transfer.To }
+									>
+										記下已轉帳
+									</button>
+								</span>
 							</div>
 						}
 					</div>

@@ -117,6 +117,10 @@ func (r *inMemoryAccountingRepo) DeleteExpense(_ context.Context, _ domain.Trip,
 	return fmt.Errorf("expense %s not found", id)
 }
 
+func (r *inMemoryAccountingRepo) RecordTransfer(context.Context, domain.Trip, domain.Transfer, time.Time) error {
+	return nil
+}
+
 func (r *inMemoryAccountingRepo) Settlement(_ context.Context, t domain.Trip) (*domain.Settlement, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

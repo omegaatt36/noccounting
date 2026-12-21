@@ -134,6 +134,8 @@ func (s *createStub) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.reply, s.createdLocked(payload))
 	case r.URL.Path == "/api/trips/3/budget" && r.Method == http.MethodGet:
 		writeJSON(w, s.readStatus, s.listingLocked())
+	case r.URL.Path == "/api/trips/3/budget/settlements" && r.Method == http.MethodPost:
+		writeJSON(w, http.StatusCreated, `{"settlement":{"id":1,"trip_id":3,"from_user_id":8,"to_user_id":3,"amount":1500}}`)
 	case strings.HasPrefix(r.URL.Path, "/api/trips/3/budget/"):
 		s.handleItem(w, r, payload)
 	default:
@@ -2235,6 +2237,10 @@ func (r *tripRepoFixture) UpdateExpense(ctx context.Context, e *domain.Expense) 
 
 func (r *tripRepoFixture) DeleteExpense(ctx context.Context, id string) error {
 	return r.repo.DeleteExpense(ctx, r.trip, id)
+}
+
+func (r *tripRepoFixture) RecordTransfer(ctx context.Context, transfer domain.Transfer, day time.Time) error {
+	return r.repo.RecordTransfer(ctx, r.trip, transfer, day)
 }
 
 func (r *tripRepoFixture) Settlement(ctx context.Context) (*domain.Settlement, error) {

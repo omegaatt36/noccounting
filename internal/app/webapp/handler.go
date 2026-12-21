@@ -141,6 +141,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ready", h.handleReady)
 	mux.HandleFunc("GET /partial/dashboard", h.handleDashboardContent)
 	mux.HandleFunc("GET /partial/settlement", h.handleSettlement)
+	mux.HandleFunc("POST /api/settlement/transfer", h.handleRecordTransfer)
 	mux.HandleFunc("GET /partial/expenses", h.handleExpenseList)
 	mux.HandleFunc("GET /api/export/csv", h.handleExportCSV)
 

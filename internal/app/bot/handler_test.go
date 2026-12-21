@@ -74,6 +74,10 @@ func (m *spyAccountingRepo) DeleteExpense(_ context.Context, _ domain.Trip, id s
 	return nil
 }
 
+func (m *spyAccountingRepo) RecordTransfer(context.Context, domain.Trip, domain.Transfer, time.Time) error {
+	return nil
+}
+
 func (m *spyAccountingRepo) Settlement(_ context.Context, _ domain.Trip) (*domain.Settlement, error) {
 	return m.settlement, nil
 }
@@ -623,6 +627,10 @@ func (m *spyPartialFailRepo) UpdateExpense(_ context.Context, _ domain.Trip, _ *
 }
 
 func (m *spyPartialFailRepo) DeleteExpense(_ context.Context, _ domain.Trip, _ string) error {
+	return nil
+}
+
+func (m *spyPartialFailRepo) RecordTransfer(context.Context, domain.Trip, domain.Transfer, time.Time) error {
 	return nil
 }
 

@@ -6,13 +6,56 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/omegaatt36/noccounting/domain"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
-const settlementPathSuffix = "/budget/settlement"
+const (
+	settlementPathSuffix = "/budget/settlement"
+	// settlementsPathSuffix is TREK's ledger of payments between people, which its settlement nets out.
+	settlementsPathSuffix = "/budget/settlements"
+)
+
+type transferInput struct {
+	FromUserID int64   `json:"from_user_id"`
+	ToUserID   int64   `json:"to_user_id"`
+	Amount     float64 `json:"amount"`
+	Currency   string  `json:"currency"`
+	SettledAt  string  `json:"settled_at"`
+}
+
+// RecordTransfer writes a payment between two people on the trip into TREK's
+// ledger, in the trip's currency, under the day it was paid. The context's
+// idempotency key keeps a repeated tap from recording it twice.
+func (r *tripRepo) RecordTransfer(ctx context.Context, transfer domain.Transfer, day time.Time) error {
+	from, err := strconv.ParseInt(transfer.FromID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("reading payer id %q: %w", transfer.FromID, err)
+	}
+	to, err := strconv.ParseInt(transfer.ToID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("reading payee id %q: %w", transfer.ToID, err)
+	}
+	if !transfer.Amount.IsPositive() {
+		return fmt.Errorf("a transfer of %s records nothing", transfer.Amount)
+	}
+	body := transferInput{
+		FromUserID: from,
+		ToUserID:   to,
+		Amount:     transfer.Amount.InexactFloat64(),
+		Currency:   string(r.baseCurrency),
+		SettledAt:  day.Format(time.DateOnly),
+	}
+	key := idempotency.Key(ctx)
+	if err := r.client.doIdempotent(ctx, http.MethodPost, tripPath(r.tripID, settlementsPathSuffix), key, body, nil); err != nil {
+		return fmt.Errorf("recording a transfer on trip %d: %w", r.tripID, err)
+	}
+	return nil
+}
 
 type settlementResponse struct {
 	Balances []struct {

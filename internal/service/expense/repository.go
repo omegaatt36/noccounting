@@ -24,6 +24,7 @@ type AccountingRepo interface {
 	UpdateExpense(ctx context.Context, trip domain.Trip, expense *domain.Expense) error
 	DeleteExpense(ctx context.Context, trip domain.Trip, id string) error
 	Settlement(ctx context.Context, trip domain.Trip) (*domain.Settlement, error)
+	RecordTransfer(ctx context.Context, trip domain.Trip, transfer domain.Transfer, day time.Time) error
 	Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error)
 	UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error)
 }
