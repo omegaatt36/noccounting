@@ -35,6 +35,8 @@ type stubTrek struct {
 	tripStatus int
 	tripBody   string
 	tripOnCall map[int]stubAnswer
+	// beforeTrip, when set, runs as a trip list request arrives, before it is answered.
+	beforeTrip func(call int)
 
 	mu           sync.Mutex
 	loginCalls   int
@@ -98,6 +100,9 @@ func (s *stubTrek) handleTrips(w http.ResponseWriter, r *http.Request) {
 	s.authHeaders = append(s.authHeaders, r.Header.Get("Authorization"))
 	s.mu.Unlock()
 
+	if s.beforeTrip != nil {
+		s.beforeTrip(call)
+	}
 	if override, ok := s.tripOnCall[call]; ok {
 		writeJSON(w, override.status, override.body)
 		return
@@ -568,6 +573,17 @@ func TestClient_ConcurrentUnauthorizedOnlyReauthenticatesOnce(t *testing.T) {
 	stub.loginOnCall[2] = stubAnswer{
 		status: http.StatusOK,
 		body:   `{"token":"token-2","user":{"id":7,"email":"bot@example.com"}}`,
+	}
+	// Both requests must carry the first token: a request sent after the other
+	// one had already re-authenticated would be a second, separate expiry, which
+	// is what made this test fail now and then on a loaded runner.
+	var bothSent sync.WaitGroup
+	bothSent.Add(2)
+	stub.beforeTrip = func(call int) {
+		if call <= 2 {
+			bothSent.Done()
+			bothSent.Wait()
+		}
 	}
 	client := stub.client()
 	if err := client.Start(context.Background()); err != nil {
