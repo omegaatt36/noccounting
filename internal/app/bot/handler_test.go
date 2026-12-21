@@ -1137,7 +1137,7 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 		{
 			name:        "lines within the total may be split",
 			analysis:    newTestAnalysis(),
-			wantActions: []string{"single", "split", "toggle_method", "cancel"},
+			wantActions: []string{"single", "split", "name", "total", "category", "date", "toggle_method", "cancel"},
 		},
 		{
 			name: "lines over the total are filed whole",
@@ -1145,18 +1145,18 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 				Summary: "藥妝店", Currency: domain.CurrencyJPY, Total: 900,
 				Items: []domain.ReceiptItem{{Name: "a", Price: 600}, {Name: "b", Price: 400}},
 			},
-			wantActions: []string{"single", "toggle_method", "cancel"},
+			wantActions: []string{"single", "name", "total", "category", "date", "toggle_method", "cancel"},
 			wantWarning: "品項加總",
 		},
 		{
 			name:        "no lines leaves nothing to split",
 			analysis:    &domain.ReceiptAnalysis{Summary: "x", Currency: domain.CurrencyJPY, Total: 900},
-			wantActions: []string{"single", "toggle_method", "cancel"},
+			wantActions: []string{"single", "name", "total", "category", "date", "toggle_method", "cancel"},
 		},
 		{
 			name:        "no total can only be cancelled",
 			analysis:    &domain.ReceiptAnalysis{Summary: "x", Currency: domain.CurrencyJPY},
-			wantActions: []string{"cancel"},
+			wantActions: []string{"name", "total", "category", "date", "cancel"},
 			wantWarning: "讀不到合計",
 		},
 	}

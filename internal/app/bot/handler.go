@@ -298,13 +298,21 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.R
 	fmt.Fprintf(&sb, "\n💰 合計: %s\n", format.Money(analysis.Currency, decimal.NewFromUint64(analysis.Total)))
 	fmt.Fprintf(&sb, "📂 分類: %s\n", format.Category(analysis.Category))
 	fmt.Fprintf(&sb, "💳 付款方式: %s\n", format.PaymentLabel(analysis.PaymentMethod))
-	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), receiptDayNote(analysis, day))
+	dayNote := receiptDayNote(analysis, day)
+	if receipt.DayChosen {
+		dayNote = ""
+	}
+	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), dayNote)
 
 	keyboard := &tele.ReplyMarkup{}
 	btnCancel := button("❌ 取消", "cancel")
+	editRows := []tele.Row{
+		keyboard.Row(button("📝 名稱", "name"), button("💰 合計", "total")),
+		keyboard.Row(button("📂 分類", "category"), button("📅 日期", "date")),
+	}
 	if analysis.Total == 0 {
-		sb.WriteString("\n⚠️ 讀不到合計，請用 Mini App 手動新增")
-		keyboard.Inline(keyboard.Row(btnCancel))
+		sb.WriteString("\n⚠️ 讀不到合計，請按「💰 合計」輸入")
+		keyboard.Inline(append(editRows, keyboard.Row(btnCancel))...)
 		return sb.String(), keyboard
 	}
 
@@ -317,12 +325,128 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.R
 		actions = append(actions, button("📋 拆開記", "split"))
 	}
 	btnToggleMethod := button("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "toggle_method")
-	keyboard.Inline(
-		keyboard.Row(actions...),
-		keyboard.Row(btnToggleMethod),
-		keyboard.Row(btnCancel),
-	)
+	rows := append([]tele.Row{keyboard.Row(actions...)}, editRows...)
+	rows = append(rows, keyboard.Row(btnToggleMethod), keyboard.Row(btnCancel))
+	keyboard.Inline(rows...)
 	return sb.String(), keyboard
+}
+
+// receiptCategoryKeyboard picks the receipt's category in place of its buttons; 返回 brings them back unchanged.
+func receiptCategoryKeyboard(id string) *tele.ReplyMarkup {
+	keyboard := &tele.ReplyMarkup{}
+	var rows []tele.Row
+	var row []tele.Btn
+	for _, cat := range domain.CategoryValues() {
+		row = append(row, keyboard.Data(format.Category(cat), "receipt", "cat", id, string(cat)))
+		if len(row) == 3 {
+			rows = append(rows, keyboard.Row(row...))
+			row = nil
+		}
+	}
+	if len(row) > 0 {
+		rows = append(rows, keyboard.Row(row...))
+	}
+	rows = append(rows, keyboard.Row(keyboard.Data("↩️ 返回", "receipt", "back", id)))
+	keyboard.Inline(rows...)
+	return keyboard
+}
+
+// receiptPrompts are what a typed receipt field asks for.
+var receiptPrompts = map[string]string{
+	"name":  "請輸入這張收據的名稱：",
+	"total": "請輸入合計金額（正整數）：",
+	"date":  "請輸入日期，例如 2026/12/20、12/20 或「昨天」：",
+}
+
+// handleReceiptValue applies a typed name, total or day to the pending receipt and redraws its card.
+func (h *Handler) handleReceiptValue(c tele.Context, state *ConversationState, text string) error {
+	userID := c.Sender().ID
+	field := state.EditField
+	var problem string
+	found := h.receipts.Update(userID, state.ReceiptID, func(r *PendingReceipt) {
+		switch field {
+		case "name":
+			if text == "" {
+				problem = "❌ 名稱不能是空的，請重新輸入："
+				return
+			}
+			r.Analysis.Summary = text
+		case "total":
+			amount, ok := parseAmount(text)
+			if !ok {
+				problem = "❌ 金額格式錯誤，請輸入大於 0 的金額："
+				return
+			}
+			r.Analysis.Total = amount
+		case "date":
+			today := h.userService.Today(userID)
+			day, err := parseDay(text, today)
+			if err != nil {
+				problem = "❌ " + err.Error() + "，請重新輸入："
+				return
+			}
+			r.Day, r.DayChosen = day, true
+		}
+	})
+	if !found {
+		h.convManager.ClearState(userID)
+		return c.Send("❌ 這張收據已過期，請重新傳照片")
+	}
+	if problem != "" {
+		return c.Send(problem)
+	}
+
+	h.convManager.ClearState(userID)
+	var (
+		msg      string
+		keyboard *tele.ReplyMarkup
+	)
+	h.receipts.Update(userID, state.ReceiptID, func(r *PendingReceipt) { msg, keyboard = h.renderReceiptMessage(r) })
+	return show(c, state.ReceiptCard, msg, keyboard)
+}
+
+// parseAmount reads a positive whole amount, rounding a typed decimal.
+func parseAmount(text string) (uint64, bool) {
+	amount, err := decimal.NewFromString(strings.ReplaceAll(strings.TrimSpace(text), ",", ""))
+	if err != nil {
+		return 0, false
+	}
+	rounded := amount.Round(0)
+	if !rounded.IsPositive() || !rounded.BigInt().IsUint64() {
+		return 0, false
+	}
+	return rounded.BigInt().Uint64(), true
+}
+
+// parseDay reads a day as the person would type it. A day without a year is
+// this year's, and a day after today is refused: a receipt is never from the future.
+func parseDay(text string, today time.Time) (time.Time, error) {
+	text = strings.TrimSpace(text)
+	switch text {
+	case "今天":
+		return today, nil
+	case "昨天":
+		return today.AddDate(0, 0, -1), nil
+	case "前天":
+		return today.AddDate(0, 0, -2), nil
+	}
+
+	normalized := strings.NewReplacer("-", "/", ".", "/").Replace(text)
+	var day time.Time
+	var err error
+	if strings.Count(normalized, "/") == 1 {
+		day, err = time.Parse("2006/1/2", fmt.Sprintf("%d/%s", today.Year(), normalized))
+	} else {
+		day, err = time.Parse("2006/1/2", normalized)
+	}
+	if err != nil {
+		return time.Time{}, errors.New("看不懂這個日期")
+	}
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, today.Location())
+	if day.After(today) {
+		return time.Time{}, errors.New("日期不能晚於今天")
+	}
+	return day, nil
 }
 
 // receiptDayNote says when the day shown is not the one printed on the receipt, so a misread day does not pass unnoticed.
@@ -433,6 +557,8 @@ func (h *Handler) handleText(c tele.Context) error {
 	switch state.Step {
 	case StepEditValue:
 		return h.handleEditValue(c, state, text)
+	case StepReceiptValue:
+		return h.handleReceiptValue(c, state, text)
 
 	case StepNone, StepEditSelect, StepEditField:
 		return nil
@@ -653,15 +779,11 @@ func (h *Handler) handleEditValue(c tele.Context, state *ConversationState, text
 	case "name":
 		exp.Name = text
 	case "price":
-		priceDec, err := decimal.NewFromString(text)
-		if err != nil || !priceDec.IsPositive() {
+		price, ok := parseAmount(text)
+		if !ok {
 			return c.Send("❌ 金額格式錯誤，請輸入大於 0 的金額：")
 		}
-		rounded := priceDec.Round(0)
-		if !rounded.IsPositive() || !rounded.BigInt().IsUint64() {
-			return c.Send("❌ 金額格式錯誤，請輸入大於 0 的金額：")
-		}
-		exp.Price = rounded.BigInt().Uint64()
+		exp.Price = price
 	default:
 		return c.Send("❌ 未知的欄位")
 	}
@@ -773,6 +895,42 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 	userID := c.Sender().ID
 
 	switch action {
+	case "name", "total", "date":
+		if !h.receipts.Update(userID, id, func(*PendingReceipt) {}) {
+			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
+		}
+		h.convManager.SetState(userID, &ConversationState{
+			Step:        StepReceiptValue,
+			StartedAt:   time.Now(),
+			EditField:   action,
+			ReceiptID:   id,
+			ReceiptCard: c.Message(),
+		})
+		_ = c.Respond(&tele.CallbackResponse{})
+		return c.Send(receiptPrompts[action])
+
+	case "category", "back", "cat":
+		var (
+			msg      string
+			keyboard *tele.ReplyMarkup
+		)
+		ok := h.receipts.Update(userID, id, func(r *PendingReceipt) {
+			if action == "cat" && len(parts) > 3 {
+				if category := domain.Category(parts[3]); category.IsValid() {
+					r.Analysis.Category = category
+				}
+			}
+			msg, keyboard = h.renderReceiptMessage(r)
+		})
+		if !ok {
+			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
+		}
+		_ = c.Respond(&tele.CallbackResponse{})
+		if action == "category" {
+			keyboard = receiptCategoryKeyboard(id)
+		}
+		return show(c, c.Message(), msg, keyboard)
+
 	case "cancel":
 		if h.receipts.Take(userID, id) == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
