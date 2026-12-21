@@ -14,6 +14,7 @@ async function bootstrap(result, options = {}) {
   });
   const functions = {
     initTelegram: () => ({ initData: options.initData ?? "" }),
+    confirmAction: async () => true,
     showView: (view) => calls.push(view),
     loadBootstrap: async () => { calls.push("bootstrap"); return await result; },
     setupEventListeners: () => calls.push("form"),

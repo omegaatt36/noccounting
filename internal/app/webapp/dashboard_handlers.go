@@ -3,6 +3,8 @@ package webapp
 import (
 	"context"
 	"encoding/csv"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -11,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/app/format"
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 func isWithinRange(t time.Time, from, to *time.Time) bool {
@@ -218,7 +222,59 @@ func (h *Handler) handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer req.cancel()
+	h.renderSettlement(w, r, req, settlementNotice{})
+}
 
+type settlementNotice struct {
+	text string
+	ok   bool
+}
+
+// handleRecordTransfer records one suggested transfer as paid and answers with
+// the settlement as TREK now has it, so the paid transfer drops off the list.
+// It always answers 200 with that view: htmx only swaps in a successful answer,
+// and the notice says when recording failed.
+func (h *Handler) handleRecordTransfer(w http.ResponseWriter, r *http.Request) {
+	req, ok := h.openDashboardRequest(w, r)
+	if !ok {
+		return
+	}
+	defer req.cancel()
+
+	ctx := req.ctx
+	// The key is made when the button is drawn, so a second tap on the same
+	// button records nothing new, while a later redraw can record again.
+	if requestID := strings.TrimSpace(r.PostFormValue("request_id")); requestID != "" {
+		ctx = idempotency.WithKey(ctx, "transfer-"+requestID)
+	}
+	day := time.Date(req.now.Year(), req.now.Month(), req.now.Day(), 0, 0, 0, 0, time.UTC)
+	transfer, err := h.expenseService.RecordTransfer(ctx, req.trip, r.PostFormValue("from"), r.PostFormValue("to"), day)
+
+	var notice settlementNotice
+	switch {
+	case errors.Is(err, domain.ErrTransferNotOwed):
+		notice.text = "結算已經變了，請看下面最新的建議轉帳"
+	case err != nil:
+		slog.Error("Failed to record a transfer", "error", err)
+		notice.text = "記錄失敗，請稍後再試"
+	default:
+		nicknames := h.nicknames()
+		name := func(id, fallback string) string {
+			if nickname, ok := nicknames[id]; ok {
+				return nickname
+			}
+			return fallback
+		}
+		notice = settlementNotice{
+			ok: true,
+			text: fmt.Sprintf("已記下 %s 付給 %s %s",
+				name(transfer.FromID, transfer.FromName), name(transfer.ToID, transfer.ToName), format.Money(req.trip.Currency, transfer.Amount)),
+		}
+	}
+	h.renderSettlement(w, r, req, notice)
+}
+
+func (h *Handler) renderSettlement(w http.ResponseWriter, r *http.Request, req *dashboardRequest, notice settlementNotice) {
 	settlement, err := h.expenseService.Settlement(req.ctx, req.trip)
 	if err != nil {
 		slog.Error("Failed to read the settlement", "error", err)
@@ -234,7 +290,12 @@ func (h *Handler) handleSettlement(w http.ResponseWriter, r *http.Request) {
 		return fallback
 	}
 
-	view := components.SettlementView{TripTitle: req.trip.Title, Unconverted: settlement.Unconverted}
+	view := components.SettlementView{
+		TripTitle:   req.trip.Title,
+		Unconverted: settlement.Unconverted,
+		Notice:      notice.text,
+		NoticeOK:    notice.ok,
+	}
 	for _, balance := range settlement.Balances {
 		view.Balances = append(view.Balances, components.BalanceRow{
 			Name:   nameOf(balance.UserID, balance.Name),
@@ -243,10 +304,19 @@ func (h *Handler) handleSettlement(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	for _, transfer := range settlement.Transfers {
+		from, to := nameOf(transfer.FromID, transfer.FromName), nameOf(transfer.ToID, transfer.ToName)
+		amount := format.Money(settlement.Currency, transfer.Amount)
+		vals, _ := json.Marshal(map[string]string{
+			"from":       transfer.FromID,
+			"to":         transfer.ToID,
+			"request_id": uuid.NewString(),
+		})
 		view.Transfers = append(view.Transfers, components.TransferRow{
-			From:   nameOf(transfer.FromID, transfer.FromName),
-			To:     nameOf(transfer.ToID, transfer.ToName),
-			Amount: format.Money(settlement.Currency, transfer.Amount),
+			From:    from,
+			To:      to,
+			Amount:  amount,
+			Vals:    string(vals),
+			Confirm: fmt.Sprintf("確定 %s 已經付給 %s %s 了嗎？", from, to, amount),
 		})
 	}
 

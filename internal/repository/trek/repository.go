@@ -68,6 +68,10 @@ func (r *Repo) Settlement(ctx context.Context, trip domain.Trip) (*domain.Settle
 	return r.forTrip(trip).Settlement(ctx)
 }
 
+func (r *Repo) RecordTransfer(ctx context.Context, trip domain.Trip, transfer domain.Transfer, day time.Time) error {
+	return r.forTrip(trip).RecordTransfer(ctx, transfer, day)
+}
+
 func (r *Repo) Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error) {
 	return r.forTrip(trip).Members(ctx)
 }

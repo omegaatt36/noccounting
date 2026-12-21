@@ -19,6 +19,13 @@ type spyRepo struct {
 	deletedIDs      []string
 	queriedFilters  []ExpenseFilter
 	uploadFileFn    func(ctx context.Context, filePath string) (string, error)
+	settlement      *domain.Settlement
+	transfers       []domain.Transfer
+}
+
+func (m *spyRepo) RecordTransfer(_ context.Context, _ domain.Trip, transfer domain.Transfer, _ time.Time) error {
+	m.transfers = append(m.transfers, transfer)
+	return nil
 }
 
 func (m *spyRepo) CreateExpense(_ context.Context, trip domain.Trip, expense *domain.Expense) error {
@@ -51,6 +58,9 @@ func (m *spyRepo) DeleteExpense(_ context.Context, trip domain.Trip, id string) 
 
 func (m *spyRepo) Settlement(_ context.Context, trip domain.Trip) (*domain.Settlement, error) {
 	m.opened = append(m.opened, trip)
+	if m.settlement != nil {
+		return m.settlement, nil
+	}
 	return &domain.Settlement{Currency: domain.CurrencyTWD}, nil
 }
 

@@ -79,6 +79,22 @@ func (s *Service) Settlement(ctx context.Context, trip domain.Trip) (*domain.Set
 	return s.repo.Settlement(ctx, trip)
 }
 
+// RecordTransfer records that one of the settlement's transfers was paid. It
+// takes the amount from the settlement as it stands now rather than from the
+// caller, so a page shown before other expenses changed it cannot record a stale amount.
+func (s *Service) RecordTransfer(ctx context.Context, trip domain.Trip, fromID, toID string, day time.Time) (domain.Transfer, error) {
+	settlement, err := s.repo.Settlement(ctx, trip)
+	if err != nil {
+		return domain.Transfer{}, err
+	}
+	for _, transfer := range settlement.Transfers {
+		if transfer.FromID == fromID && transfer.ToID == toID {
+			return transfer, s.repo.RecordTransfer(ctx, trip, transfer, day)
+		}
+	}
+	return domain.Transfer{}, domain.ErrTransferNotOwed
+}
+
 func (s *Service) Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error) {
 	return s.repo.Members(ctx, trip)
 }

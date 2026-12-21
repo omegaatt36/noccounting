@@ -764,3 +764,73 @@ func TestServerStart_DevModeListensOnLoopbackOnly(t *testing.T) {
 		_ = server.Shutdown(t.Context())
 	}
 }
+
+func owedSettlement() *domain.Settlement {
+	return &domain.Settlement{
+		Currency: domain.CurrencyTWD,
+		Balances: []domain.Balance{{UserID: "8", Name: "bob", Amount: decimal.NewFromInt(-1500)}},
+		Transfers: []domain.Transfer{
+			{FromID: "8", FromName: "bob", ToID: "3", ToName: "owner-trek", Amount: decimal.NewFromInt(1500)},
+		},
+	}
+}
+
+func TestHandleSettlement_EachTransferCanBeRecordedAsPaid(t *testing.T) {
+	handler, _ := devHandler(t, &stubAccountingRepo{settlement: owedSettlement()}, twoTrips{})
+
+	body := get(t, handler.handleSettlement, "/partial/settlement?trip_id=3").Body.String()
+
+	for _, want := range []string{`hx-post="/api/settlement/transfer"`, "記下已轉帳", "確定 John 已經付給 owner-trek NT$1,500 了嗎？", `&#34;from&#34;:&#34;8&#34;`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settlement does not contain %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestHandleRecordTransfer_RecordsTheAmountTheSettlementOwesNow(t *testing.T) {
+	repo := &stubAccountingRepo{settlement: owedSettlement()}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	w := post(t, handler.handleRecordTransfer, "/api/settlement/transfer?trip_id=3",
+		url.Values{"from": {"8"}, "to": {"3"}, "request_id": {"tap-1"}})
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	if len(repo.transfers) != 1 || !repo.transfers[0].Amount.Equal(decimal.NewFromInt(1500)) {
+		t.Fatalf("recorded %+v, want the 1500 the settlement owes", repo.transfers)
+	}
+	if repo.transferKeys[0] != "transfer-tap-1" {
+		t.Errorf("idempotency key = %q, want it tied to the button", repo.transferKeys[0])
+	}
+	if body := w.Body.String(); !strings.Contains(body, "已記下 John 付給 owner-trek NT$1,500") {
+		t.Errorf("answer does not say what was recorded:\n%s", body)
+	}
+}
+
+func TestHandleRecordTransfer_ATransferNoLongerOwedRecordsNothing(t *testing.T) {
+	repo := &stubAccountingRepo{settlement: owedSettlement()}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	w := post(t, handler.handleRecordTransfer, "/api/settlement/transfer?trip_id=3",
+		url.Values{"from": {"3"}, "to": {"8"}, "request_id": {"tap-2"}})
+
+	if len(repo.transfers) != 0 {
+		t.Fatalf("recorded %+v for a transfer the settlement does not have", repo.transfers)
+	}
+	if body := w.Body.String(); !strings.Contains(body, "結算已經變了") {
+		t.Errorf("answer does not say the settlement changed:\n%s", body)
+	}
+}
+
+func TestHandleRecordTransfer_AFailureIsShownAboveTheSettlement(t *testing.T) {
+	repo := &stubAccountingRepo{settlement: owedSettlement(), transferErr: errors.New("trek down")}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	w := post(t, handler.handleRecordTransfer, "/api/settlement/transfer?trip_id=3",
+		url.Values{"from": {"8"}, "to": {"3"}})
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "記錄失敗，請稍後再試") {
+		t.Errorf("status %d, body:\n%s\nwant a 200 that says recording failed", w.Code, w.Body.String())
+	}
+}

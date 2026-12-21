@@ -6,12 +6,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/repository/trek"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 func TestSettlement_ReadsBalancesAndTransfersFromTREK(t *testing.T) {
@@ -168,5 +170,49 @@ func TestRepo_ReusesRosterAcrossCalls(t *testing.T) {
 	}
 	if reads != 1 {
 		t.Fatalf("roster fetches = %d, want one across calls", reads)
+	}
+}
+
+func TestRecordTransfer_WritesThePaymentToTREKsLedger(t *testing.T) {
+	stub := newCreateStub(t)
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	ctx := idempotency.WithKey(context.Background(), "transfer-tap-1")
+
+	err := repo.RecordTransfer(ctx, domain.Transfer{FromID: "8", ToID: "3", Amount: decimal.NewFromInt(1500)},
+		time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("RecordTransfer() error = %v", err)
+	}
+
+	var sent *createCall
+	calls := stub.callsSeen()
+	for i := range calls {
+		if calls[i].path == "/api/trips/3/budget/settlements" {
+			sent = &calls[i]
+		}
+	}
+	if sent == nil || sent.method != "POST" {
+		t.Fatalf("calls = %+v, want a POST to the settlements ledger", calls)
+	}
+	want := `{"from_user_id":8,"to_user_id":3,"amount":1500,"currency":"TWD","settled_at":"2026-12-20"}`
+	if sent.body != want {
+		t.Errorf("body = %s, want %s", sent.body, want)
+	}
+	if sent.idempotencyKey != "noccounting:transfer-tap-1" {
+		t.Errorf("X-Idempotency-Key = %q, want it from the context", sent.idempotencyKey)
+	}
+}
+
+func TestRecordTransfer_RefusesWhatIsNotAPayment(t *testing.T) {
+	stub := newCreateStub(t)
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+
+	for _, transfer := range []domain.Transfer{
+		{FromID: "bob", ToID: "3", Amount: decimal.NewFromInt(1)},
+		{FromID: "8", ToID: "3", Amount: decimal.Zero},
+	} {
+		if err := repo.RecordTransfer(context.Background(), transfer, time.Now()); err == nil {
+			t.Errorf("RecordTransfer(%+v) = nil, want an error", transfer)
+		}
 	}
 }

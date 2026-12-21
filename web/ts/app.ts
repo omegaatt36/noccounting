@@ -1,4 +1,4 @@
-import { initTelegram } from "./telegram.js";
+import { confirmAction, initTelegram } from "./telegram.js";
 import { showView } from "./auth.js";
 import { restoreDefaults } from "./storage.js";
 import { setupEventListeners } from "./form.js";
@@ -23,6 +23,19 @@ const initDataInput = document.getElementById(
   "init_data",
 ) as HTMLInputElement | null;
 if (initDataInput) initDataInput.value = ctx.initData;
+
+// hx-confirm asks through Telegram's own dialog: window.confirm is not shown in every Telegram client.
+document.body.addEventListener("htmx:confirm", (evt) => {
+  const detail = (evt as CustomEvent<{
+    ctx: { confirm?: string };
+    issueRequest: () => void;
+    dropRequest: () => void;
+  }>).detail;
+  const question = detail.ctx.confirm;
+  if (!question) return;
+  evt.preventDefault();
+  void confirmAction(ctx, question).then((ok) => (ok ? detail.issueRequest() : detail.dropRequest()));
+});
 
 document.body.addEventListener("htmx:config:request", (evt) => {
   const htmxEvt = evt as CustomEvent<{

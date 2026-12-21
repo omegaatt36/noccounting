@@ -27,9 +27,13 @@ type stubAccountingRepo struct {
 	updateErr  error
 	deleted    []string
 	settlement *domain.Settlement
-	queries    int
-	uploads    int
-	uploadErr  error
+	// transfers and transferKeys are the recorded payments and the idempotency key each was sent with.
+	transfers    []domain.Transfer
+	transferKeys []string
+	transferErr  error
+	queries      int
+	uploads      int
+	uploadErr    error
 }
 
 func (m *stubAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
@@ -73,6 +77,15 @@ func (m *stubAccountingRepo) UpdateExpense(_ context.Context, _ domain.Trip, e *
 
 func (m *stubAccountingRepo) DeleteExpense(_ context.Context, _ domain.Trip, id string) error {
 	m.deleted = append(m.deleted, id)
+	return nil
+}
+
+func (m *stubAccountingRepo) RecordTransfer(ctx context.Context, _ domain.Trip, transfer domain.Transfer, _ time.Time) error {
+	if m.transferErr != nil {
+		return m.transferErr
+	}
+	m.transfers = append(m.transfers, transfer)
+	m.transferKeys = append(m.transferKeys, idempotency.Key(ctx))
 	return nil
 }
 
@@ -583,6 +596,7 @@ func TestRegisterRoutes(t *testing.T) {
 		"GET /ready",
 		"GET /partial/dashboard",
 		"GET /partial/settlement",
+		"POST /api/settlement/transfer",
 		"GET /partial/expenses",
 		"GET /api/export/csv",
 	}

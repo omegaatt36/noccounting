@@ -18,3 +18,6 @@ var ErrReceiptWithoutTotal = errors.New("the receipt has no total")
 
 // ErrReceiptItemsExceedTotal: a receipt whose lines add up to more than its total cannot be split without recording more than was paid.
 var ErrReceiptItemsExceedTotal = errors.New("the receipt's lines add up to more than its total")
+
+// ErrTransferNotOwed: the settlement no longer asks the one person to pay the other, usually because it changed since it was shown.
+var ErrTransferNotOwed = errors.New("the settlement no longer has this transfer")
