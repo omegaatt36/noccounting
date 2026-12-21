@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,19 +311,15 @@ func TestHandlePhoto_ThenSingle_CreatesOneExpense(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	if state == nil {
-		t.Fatal("expected conversation state to be set after handlePhoto")
-	}
-	if state.Step != ReceiptConfirm {
-		t.Errorf("expected step ReceiptConfirm, got %d", state.Step)
-	}
-	if state.ReceiptAnalysis != analysis {
-		t.Error("expected analysis to be stored in state")
+	id := onlyPendingReceipt(t, h)
+	var kept *domain.ReceiptAnalysis
+	h.receipts.Update(testTelegramUserID, id, func(r *PendingReceipt) { kept = r.Analysis })
+	if kept != analysis {
+		t.Error("expected the analysis to be kept with the pending receipt")
 	}
 
-	callbackCtx := newCallbackContext(botAPI, "receipt|single")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|single"); err != nil {
+	callbackCtx := newCallbackContext(botAPI, receiptData("single", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("single", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(single) returned error: %v", err)
 	}
 
@@ -367,8 +364,8 @@ func TestHandlePhoto_ThenSingle_CreatesOneExpense(t *testing.T) {
 		t.Fatal("recording mutated the original receipt analysis")
 	}
 
-	if h.convManager.GetState(testTelegramUserID) != nil {
-		t.Error("expected conversation state to be cleared after single")
+	if h.receipts.Count(testTelegramUserID) != 0 {
+		t.Error("expected the receipt to be gone after single")
 	}
 }
 
@@ -398,13 +395,10 @@ func TestHandlePhoto_ThenSplit_CreatesMultipleExpenses(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	if state == nil {
-		t.Fatal("expected conversation state to be set")
-	}
+	id := onlyPendingReceipt(t, h)
 
-	callbackCtx := newCallbackContext(botAPI, "receipt|split")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|split"); err != nil {
+	callbackCtx := newCallbackContext(botAPI, receiptData("split", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("split", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(split) returned error: %v", err)
 	}
 
@@ -451,8 +445,8 @@ func TestHandlePhoto_ThenSplit_CreatesMultipleExpenses(t *testing.T) {
 		}
 	}
 
-	if h.convManager.GetState(testTelegramUserID) != nil {
-		t.Error("expected conversation state to be cleared after split")
+	if h.receipts.Count(testTelegramUserID) != 0 {
+		t.Error("expected the receipt to be gone after split")
 	}
 }
 
@@ -473,13 +467,10 @@ func TestHandlePhoto_ThenCancel_NoExpenseCreated(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	if state == nil {
-		t.Fatal("expected conversation state to be set")
-	}
+	id := onlyPendingReceipt(t, h)
 
-	callbackCtx := newCallbackContext(botAPI, "receipt|cancel")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|cancel"); err != nil {
+	callbackCtx := newCallbackContext(botAPI, receiptData("cancel", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("cancel", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(cancel) returned error: %v", err)
 	}
 
@@ -490,8 +481,8 @@ func TestHandlePhoto_ThenCancel_NoExpenseCreated(t *testing.T) {
 		t.Errorf("expected 0 CreateExpense calls, got %d", len(repo.createdExpenses))
 	}
 
-	if h.convManager.GetState(testTelegramUserID) != nil {
-		t.Error("expected conversation state to be cleared after cancel")
+	if h.receipts.Count(testTelegramUserID) != 0 {
+		t.Error("expected the receipt to be gone after cancel")
 	}
 }
 
@@ -576,9 +567,9 @@ func TestHandlePhoto_ThenSplit_PartialFailure(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	callbackCtx := newCallbackContext(botAPI, "receipt|split")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|split"); err != nil {
+	id := onlyPendingReceipt(t, h)
+	callbackCtx := newCallbackContext(botAPI, receiptData("split", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("split", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(split) returned error: %v", err)
 	}
 
@@ -768,9 +759,9 @@ func TestHandlePhoto_ThenSingle_UploadFails_StillCreatesExpenseWithoutReceiptURL
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	callbackCtx := newCallbackContext(botAPI, "receipt|single")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|single"); err != nil {
+	id := onlyPendingReceipt(t, h)
+	callbackCtx := newCallbackContext(botAPI, receiptData("single", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("single", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(single) returned error: %v", err)
 	}
 
@@ -807,14 +798,12 @@ func TestHandleReceiptCallback_DoubleTapFilesOnce(t *testing.T) {
 				t.Fatalf("handlePhoto returned error: %v", err)
 			}
 
-			data := "receipt|" + action
-			// Both taps are handed the state the way handleCallback reads it, before either runs.
-			state := h.convManager.GetState(testTelegramUserID)
+			data := receiptData(action, onlyPendingReceipt(t, h))
 			first, second := newCallbackContext(botAPI, data), newCallbackContext(botAPI, data)
-			if err := h.handleReceiptCallback(first, state, data); err != nil {
+			if err := h.handleReceiptCallback(first, data); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.handleReceiptCallback(second, state, data); err != nil {
+			if err := h.handleReceiptCallback(second, data); err != nil {
 				t.Fatal(err)
 			}
 
@@ -825,7 +814,7 @@ func TestHandleReceiptCallback_DoubleTapFilesOnce(t *testing.T) {
 			if len(repo.createdExpenses) != want {
 				t.Errorf("created %d expenses, want %d: the second tap must not file again", len(repo.createdExpenses), want)
 			}
-			if len(second.responded) == 0 || second.responded[0].Text != "會話已過期" {
+			if len(second.responded) == 0 || second.responded[0].Text != "這張收據已過期" {
 				t.Errorf("second tap was answered %v, want it told the receipt is gone", second.responded)
 			}
 		})
@@ -841,8 +830,8 @@ func TestHandleReceiptCallback_FilesUnderTheUsersDay(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	if err := h.handleReceiptCallback(newCallbackContext(botAPI, "receipt|single"), state, "receipt|single"); err != nil {
+	id := onlyPendingReceipt(t, h)
+	if err := h.handleReceiptCallback(newCallbackContext(botAPI, receiptData("single", id)), receiptData("single", id)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -873,9 +862,9 @@ func TestHandlePhoto_ThenSingle_CreateExpenseFails_ReturnsError(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	callbackCtx := newCallbackContext(botAPI, "receipt|single")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|single"); err != nil {
+	id := onlyPendingReceipt(t, h)
+	callbackCtx := newCallbackContext(botAPI, receiptData("single", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("single", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(single) returned error: %v", err)
 	}
 
@@ -922,12 +911,12 @@ func TestHandlePhoto_ThenSingle_GetUserFails_ReturnsError(t *testing.T) {
 		t.Fatalf("handlePhoto returned error: %v", err)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
+	id := onlyPendingReceipt(t, h)
 
 	failUserRepo.err = errors.New("database connection lost")
 
-	callbackCtx := newCallbackContext(botAPI, "receipt|single")
-	if err := h.handleReceiptCallback(callbackCtx, state, "receipt|single"); err != nil {
+	callbackCtx := newCallbackContext(botAPI, receiptData("single", id))
+	if err := h.handleReceiptCallback(callbackCtx, receiptData("single", id)); err != nil {
 		t.Fatalf("handleReceiptCallback(single) returned error: %v", err)
 	}
 
@@ -1004,19 +993,137 @@ func TestHandleHelp_AdvertisesNoLedgerCommand(t *testing.T) {
 	}
 }
 
-func TestHandlePhoto_AlreadyPending_PreservesReceipt(t *testing.T) {
+// stubAnalyzerByImage reads each photo as the receipt named by its bytes, and
+// answers none until every photo it expects has arrived, so the photos are read
+// at the same time, as an album's are.
+type stubAnalyzerByImage struct {
+	receipts map[string]*domain.ReceiptAnalysis
+	arrived  sync.WaitGroup
+}
+
+func newStubAnalyzerByImage(receipts map[string]*domain.ReceiptAnalysis) *stubAnalyzerByImage {
+	stub := &stubAnalyzerByImage{receipts: receipts}
+	stub.arrived.Add(len(receipts))
+	return stub
+}
+
+func (s *stubAnalyzerByImage) Analyze(_ context.Context, image []byte) (*domain.ReceiptAnalysis, error) {
+	s.arrived.Done()
+	s.arrived.Wait()
+	return s.receipts[string(image)], nil
+}
+
+func photoOf(image string) *spyContext {
+	return newPhotoContext(&spyBotAPI{fileReader: io.NopCloser(strings.NewReader(image))})
+}
+
+func pendingReceiptNamed(t *testing.T, h *Handler, summary string) string {
+	t.Helper()
+	h.receipts.mu.Lock()
+	defer h.receipts.mu.Unlock()
+	for id, receipt := range h.receipts.byUser[testTelegramUserID] {
+		if receipt.Analysis.Summary == summary {
+			return id
+		}
+	}
+	t.Fatalf("no receipt %q pending", summary)
+	return ""
+}
+
+func TestHandlePhoto_PhotosSentTogetherEachKeepTheirReceipt(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "file-id"}
+	lunch, souvenir := newTestAnalysis(), newTestAnalysis()
+	souvenir.Summary, souvenir.Total = "唐吉訶德 伴手禮", 3000
+	souvenir.Items = []domain.ReceiptItem{{Name: "KitKat", Price: 3000, Category: domain.CategoryShopping}}
+	h := newTestHandler(repo, newStubAnalyzerByImage(map[string]*domain.ReceiptAnalysis{
+		"photo-lunch": lunch, "photo-souvenir": souvenir,
+	}))
+
+	var wg sync.WaitGroup
+	for _, image := range []string{"photo-lunch", "photo-souvenir"} {
+		wg.Go(func() {
+			if err := h.handlePhoto(photoOf(image)); err != nil {
+				t.Errorf("handlePhoto(%s) returned error: %v", image, err)
+			}
+		})
+	}
+	wg.Wait()
+
+	if got := h.receipts.Count(testTelegramUserID); got != 2 {
+		t.Fatalf("%d receipts pending, want both photos kept", got)
+	}
+
+	data := receiptData("single", pendingReceiptNamed(t, h, lunch.Summary))
+	if err := h.handleReceiptCallback(newCallbackContext(&spyBotAPI{}, data), data); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.createdExpenses) != 1 || repo.createdExpenses[0].Name != lunch.Summary || repo.createdExpenses[0].Price != lunch.Total {
+		t.Fatalf("created %+v, want the lunch receipt whose button was tapped", repo.createdExpenses)
+	}
+
+	data = receiptData("single", pendingReceiptNamed(t, h, souvenir.Summary))
+	if err := h.handleReceiptCallback(newCallbackContext(&spyBotAPI{}, data), data); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.createdExpenses) != 2 || repo.createdExpenses[1].Name != souvenir.Summary {
+		t.Fatalf("created %+v, want the souvenir receipt filed second", repo.createdExpenses)
+	}
+}
+
+func TestHandleReceiptCallback_AButtonWithoutAnIDFilesNothing(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "file-id"}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	if err := h.handlePhoto(photoOf("image")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A button sent before receipts had ids names none.
+	ctx := newCallbackContext(&spyBotAPI{}, "receipt|single")
+	if err := h.handleReceiptCallback(ctx, "receipt|single"); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.createdExpenses) != 0 {
+		t.Errorf("created %d expenses, want none for a button that names no receipt", len(repo.createdExpenses))
+	}
+	if h.receipts.Count(testTelegramUserID) != 1 {
+		t.Error("the pending receipt was dropped by a button that did not name it")
+	}
+}
+
+func TestHandlePhoto_RefusesPastTheLimit(t *testing.T) {
 	h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
-	ctx := newPhotoContext(&spyBotAPI{fileReader: io.NopCloser(bytes.NewReader([]byte("image")))})
-	pending := &ConversationState{Step: ReceiptConfirm, ReceiptAnalysis: newTestAnalysis(), ReceiptImage: []byte("original")}
-	h.convManager.SetState(ctx.Sender().ID, pending)
+	for range maxPendingReceipts {
+		if err := h.handlePhoto(photoOf("image")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := photoOf("image")
 	if err := h.handlePhoto(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if state := h.convManager.GetState(ctx.Sender().ID); state != pending {
-		t.Fatal("pending receipt overwritten")
+	if got := h.receipts.Count(testTelegramUserID); got != maxPendingReceipts {
+		t.Errorf("%d receipts pending, want the limit of %d", got, maxPendingReceipts)
 	}
-	if len(ctx.sentMsgs) != 1 || !strings.Contains(ctx.sentMsgs[0].(string), "還有一筆收據待確認") {
+	if len(ctx.sentMsgs) != 1 || !strings.Contains(ctx.sentMsgs[0].(string), "待確認") {
 		t.Fatalf("messages: %v", ctx.sentMsgs)
+	}
+}
+
+func TestHandleCancel_DropsEveryPendingReceipt(t *testing.T) {
+	h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	for range 2 {
+		if err := h.handlePhoto(photoOf("image")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := newCallbackContext(&spyBotAPI{}, "")
+	if err := h.handleCancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.receipts.Count(testTelegramUserID); got != 0 {
+		t.Errorf("%d receipts pending after /cancel, want none", got)
 	}
 }
 
@@ -1056,13 +1163,18 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newTestHandler(&spyAccountingRepo{}, nil)
+			receipt := &PendingReceipt{ID: "r1", Trip: domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, Analysis: tt.analysis, Day: time.Now()}
 
-			text, keyboard := h.renderReceiptMessage(domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, tt.analysis, time.Now())
+			text, keyboard := h.renderReceiptMessage(receipt)
 
 			var actions []string
 			for _, row := range keyboard.InlineKeyboard {
 				for _, btn := range row {
-					actions = append(actions, btn.Data)
+					action, id, _ := strings.Cut(btn.Data, "|")
+					if id != receipt.ID {
+						t.Errorf("button %q names receipt %q, want %q", btn.Text, id, receipt.ID)
+					}
+					actions = append(actions, action)
 				}
 			}
 			if !slices.Equal(actions, tt.wantActions) {
@@ -1091,11 +1203,59 @@ func TestHandlePhoto_FilesUnderThePrintedDay(t *testing.T) {
 		t.Errorf("confirmation %q does not show the day it will file under", shown)
 	}
 
-	state := h.convManager.GetState(testTelegramUserID)
-	if err := h.handleReceiptCallback(newCallbackContext(botAPI, "receipt|single"), state, "receipt|single"); err != nil {
+	id := onlyPendingReceipt(t, h)
+	if err := h.handleReceiptCallback(newCallbackContext(botAPI, receiptData("single", id)), receiptData("single", id)); err != nil {
 		t.Fatal(err)
 	}
 	if got := repo.createdExpenses[0].ShoppedAt; !got.Equal(analysis.Date) {
 		t.Errorf("ShoppedAt = %v, want the day printed on the receipt %v", got, analysis.Date)
+	}
+}
+
+// onlyPendingReceipt is the id of the one receipt the test user has waiting.
+func onlyPendingReceipt(t *testing.T, h *Handler) string {
+	t.Helper()
+	h.receipts.mu.Lock()
+	defer h.receipts.mu.Unlock()
+	pending := h.receipts.byUser[testTelegramUserID]
+	if len(pending) != 1 {
+		t.Fatalf("%d receipts pending, want 1", len(pending))
+	}
+	for id := range pending {
+		return id
+	}
+	return ""
+}
+
+func receiptData(action, id string) string { return "receipt|" + action + "|" + id }
+
+func TestHandleReceiptCallback_ToggleMethodChangesOnlyThatReceipt(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "file-id"}
+	lunch, dinner := newTestAnalysis(), newTestAnalysis()
+	lunch.PaymentMethod, dinner.PaymentMethod = domain.PaymentMethodCash, domain.PaymentMethodCash
+	dinner.Summary = "居酒屋"
+	h := newTestHandler(repo, newStubAnalyzerByImage(map[string]*domain.ReceiptAnalysis{"photo-lunch": lunch, "photo-dinner": dinner}))
+	var wg sync.WaitGroup
+	for _, image := range []string{"photo-lunch", "photo-dinner"} {
+		wg.Go(func() { _ = h.handlePhoto(photoOf(image)) })
+	}
+	wg.Wait()
+
+	toggle := receiptData("toggle_method", pendingReceiptNamed(t, h, lunch.Summary))
+	if err := h.handleReceiptCallback(newCallbackContext(&spyBotAPI{}, toggle), toggle); err != nil {
+		t.Fatal(err)
+	}
+	for _, summary := range []string{lunch.Summary, dinner.Summary} {
+		data := receiptData("single", pendingReceiptNamed(t, h, summary))
+		if err := h.handleReceiptCallback(newCallbackContext(&spyBotAPI{}, data), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := repo.createdExpenses[0].Method; got != domain.PaymentMethodCreditCard {
+		t.Errorf("lunch filed as %q, want the method it was switched to", got)
+	}
+	if got := repo.createdExpenses[1].Method; got != domain.PaymentMethodCash {
+		t.Errorf("dinner filed as %q, want it left as read", got)
 	}
 }

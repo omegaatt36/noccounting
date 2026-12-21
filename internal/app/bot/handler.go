@@ -28,6 +28,7 @@ type Handler struct {
 	tripService    *trip.Service
 	webAppURL      string
 	convManager    *ConversationManager
+	receipts       *PendingReceipts
 }
 
 func NewHandler(
@@ -42,6 +43,7 @@ func NewHandler(
 		tripService:    tripService,
 		webAppURL:      webAppURL,
 		convManager:    NewConversationManager(),
+		receipts:       NewPendingReceipts(),
 	}
 }
 
@@ -273,10 +275,18 @@ func (h *Handler) handleSummary(c tele.Context) error {
 
 func (h *Handler) handleCancel(c tele.Context) error {
 	h.convManager.ClearState(c.Sender().ID)
+	if dropped := h.receipts.Clear(c.Sender().ID); dropped > 0 {
+		return c.Send(fmt.Sprintf("❌ 已取消操作，%d 張待確認的收據也一併取消", dropped))
+	}
 	return c.Send("❌ 已取消操作")
 }
 
-func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.ReceiptAnalysis, day time.Time) (string, *tele.ReplyMarkup) {
+func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.ReplyMarkup) {
+	current, analysis, day := receipt.Trip, receipt.Analysis, receipt.Day
+	button := func(label, action string) tele.Btn {
+		return (&tele.ReplyMarkup{}).Data(label, "receipt", action, receipt.ID)
+	}
+
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "📸 %s\n%s\n\n", analysis.Summary, tripLine(current))
 	for i, item := range analysis.Items {
@@ -289,22 +299,22 @@ func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.Rec
 	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), receiptDayNote(analysis, day))
 
 	keyboard := &tele.ReplyMarkup{}
-	btnCancel := keyboard.Data("❌ 取消", "receipt", "cancel")
+	btnCancel := button("❌ 取消", "cancel")
 	if analysis.Total == 0 {
 		sb.WriteString("\n⚠️ 讀不到合計，請用 Mini App 手動新增")
 		keyboard.Inline(keyboard.Row(btnCancel))
 		return sb.String(), keyboard
 	}
 
-	actions := []tele.Btn{keyboard.Data("📦 整筆記", "receipt", "single")}
+	actions := []tele.Btn{button("📦 整筆記", "single")}
 	switch {
 	case analysis.ItemsExceedTotal():
 		fmt.Fprintf(&sb, "\n⚠️ 品項加總 %s 比合計多，可能有折扣沒算進去，只能整筆記\n",
 			format.Money(analysis.Currency, decimal.NewFromUint64(analysis.ItemsTotal())))
 	case analysis.ItemsTotal() > 0:
-		actions = append(actions, keyboard.Data("📋 拆開記", "receipt", "split"))
+		actions = append(actions, button("📋 拆開記", "split"))
 	}
-	btnToggleMethod := keyboard.Data("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "receipt", "toggle_method")
+	btnToggleMethod := button("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "toggle_method")
 	keyboard.Inline(
 		keyboard.Row(actions...),
 		keyboard.Row(btnToggleMethod),
@@ -334,8 +344,8 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		return c.Send("❌ 無法取得照片")
 	}
 
-	if state := h.convManager.GetState(c.Sender().ID); state != nil && state.Step == ReceiptConfirm {
-		return c.Send("⚠️ 您還有一筆收據待確認，請先完成或取消後再傳新照片\n/cancel")
+	if h.receipts.Count(c.Sender().ID) >= maxPendingReceipts {
+		return c.Send(fmt.Sprintf("⚠️ 已有 %d 張收據待確認，請先記好或取消幾張再傳\n/cancel 會全部取消", maxPendingReceipts))
 	}
 
 	current, ok := h.currentTrip(c)
@@ -376,18 +386,19 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		return c.Send("❌ 無法辨識收據，請使用 Mini App 手動新增")
 	}
 
-	day := expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID))
-	h.convManager.SetState(c.Sender().ID, &ConversationState{
-		Step:            ReceiptConfirm,
-		Trip:            current,
-		ReceiptAnalysis: analysis,
-		ReceiptImage:    imageData,
-		ReceiptCategory: analysis.Category,
-		ReceiptMethod:   analysis.PaymentMethod,
-		ReceiptDay:      day,
-	})
+	receipt := &PendingReceipt{
+		Trip:     current,
+		Analysis: analysis,
+		Image:    imageData,
+		Day:      expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID)),
+	}
+	// The count above is checked before the photo is read; photos of one album
+	// pass it together, so the store has the last word.
+	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
+		return c.Send(fmt.Sprintf("⚠️ 已有 %d 張收據待確認，這張沒有記下，請先處理後再傳", maxPendingReceipts))
+	}
 
-	msg, keyboard := h.renderReceiptMessage(current, analysis, day)
+	msg, keyboard := h.renderReceiptMessage(receipt)
 	return c.Send(msg, keyboard)
 }
 
@@ -405,7 +416,7 @@ func (h *Handler) handleText(c tele.Context) error {
 	case StepEditValue:
 		return h.handleEditValue(c, state, text)
 
-	case StepNone, StepEditSelect, StepEditField, ReceiptConfirm:
+	case StepNone, StepEditSelect, StepEditField:
 		return nil
 	}
 
@@ -437,7 +448,7 @@ func (h *Handler) handleCallback(c tele.Context) error {
 	}
 
 	if strings.HasPrefix(data, "receipt|") {
-		return h.handleReceiptCallback(c, state, data)
+		return h.handleReceiptCallback(c, data)
 	}
 
 	if state == nil {
@@ -736,70 +747,80 @@ func (h *Handler) handleEditMethod(c tele.Context, state *ConversationState, val
 	return h.saveEdit(c, state, "更新失敗")
 }
 
-func (h *Handler) handleReceiptCallback(c tele.Context, state *ConversationState, data string) error {
+// handleReceiptCallback acts on the receipt its button names, so the buttons under
+// one photo never act on another; a button from before receipts had ids names
+// none and finds the receipt gone.
+func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 	parts := strings.Split(data, "|")
-	if len(parts) < 2 {
-		return c.Respond(&tele.CallbackResponse{Text: "無效的選擇"})
+	if len(parts) < 3 {
+		return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期，請重新傳照片"})
 	}
+	action, id := parts[1], parts[2]
+	userID := c.Sender().ID
 
-	action := parts[1]
-
-	if action == "cancel" {
-		h.convManager.ClearState(c.Sender().ID)
+	switch action {
+	case "cancel":
+		if h.receipts.Take(userID, id) == nil {
+			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
+		}
 		if msg := c.Message(); msg != nil {
 			_, _ = c.Bot().Edit(msg, msg.Text)
 		}
 		_ = c.Respond(&tele.CallbackResponse{Text: "已取消"})
-		return c.Send("❌ 已取消操作")
-	}
+		return c.Send("❌ 已取消這張收據")
 
-	if action == "toggle_method" {
-		if state == nil || state.ReceiptAnalysis == nil {
-			return c.Respond(&tele.CallbackResponse{Text: "會話已過期"})
+	case "toggle_method":
+		var (
+			method   domain.PaymentMethod
+			msg      string
+			keyboard *tele.ReplyMarkup
+		)
+		// Rendered under the store's lock, so a second tap cannot change the receipt while it is read.
+		if ok := h.receipts.Update(userID, id, func(r *PendingReceipt) {
+			r.Analysis.PaymentMethod = nextPaymentMethod(r.Analysis.PaymentMethod)
+			method = r.Analysis.PaymentMethod
+			msg, keyboard = h.renderReceiptMessage(r)
+		}); !ok {
+			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
-
-		var nextMethod domain.PaymentMethod
-		switch state.ReceiptAnalysis.PaymentMethod {
-		case domain.PaymentMethodCash:
-			nextMethod = domain.PaymentMethodCreditCard
-		case domain.PaymentMethodCreditCard:
-			nextMethod = domain.PaymentMethodIcCard
-		case domain.PaymentMethodIcCard:
-			nextMethod = domain.PaymentMethodEPay
-		case domain.PaymentMethodEPay:
-			nextMethod = domain.PaymentMethodCash
-		default:
-			nextMethod = domain.PaymentMethodCash
-		}
-		state.ReceiptAnalysis.PaymentMethod = nextMethod
-		_ = c.Respond(&tele.CallbackResponse{Text: "付款方式切換為: " + format.PaymentLabel(nextMethod)})
-		msg, keyboard := h.renderReceiptMessage(state.Trip, state.ReceiptAnalysis, state.ReceiptDay)
+		_ = c.Respond(&tele.CallbackResponse{Text: "付款方式切換為: " + format.PaymentLabel(method)})
 		if originalMsg := c.Message(); originalMsg != nil {
 			_, err := c.Bot().Edit(originalMsg, msg, keyboard)
 			return err
 		}
 		return c.Send(msg, keyboard)
+
+	case "single", "split":
+		// A second tap on the same button finds the receipt already taken, so it
+		// cannot file it twice.
+		receipt := h.receipts.Take(userID, id)
+		if receipt == nil {
+			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
+		}
+		if msg := c.Message(); msg != nil {
+			_, _ = c.Bot().Edit(msg, msg.Text)
+		}
+		return h.fileReceipt(c, receipt, action == "split")
 	}
 
-	if action != "single" && action != "split" {
-		return c.Respond(&tele.CallbackResponse{Text: "未知操作"})
-	}
-
-	// A second tap on the same button finds the receipt already taken, so it
-	// cannot file it twice.
-	claimed := h.convManager.Take(c.Sender().ID, func(s *ConversationState) bool { return s.ReceiptAnalysis != nil })
-	if claimed == nil {
-		return c.Respond(&tele.CallbackResponse{Text: "會話已過期"})
-	}
-
-	if msg := c.Message(); msg != nil {
-		_, _ = c.Bot().Edit(msg, msg.Text)
-	}
-
-	return h.fileReceipt(c, claimed, action == "split")
+	return c.Respond(&tele.CallbackResponse{Text: "未知操作"})
 }
 
-func (h *Handler) fileReceipt(c tele.Context, state *ConversationState, split bool) error {
+func nextPaymentMethod(current domain.PaymentMethod) domain.PaymentMethod {
+	switch current {
+	case domain.PaymentMethodCash:
+		return domain.PaymentMethodCreditCard
+	case domain.PaymentMethodCreditCard:
+		return domain.PaymentMethodIcCard
+	case domain.PaymentMethodIcCard:
+		return domain.PaymentMethodEPay
+	case domain.PaymentMethodEPay:
+		return domain.PaymentMethodCash
+	}
+	return domain.PaymentMethodCash
+}
+
+func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -812,14 +833,14 @@ func (h *Handler) fileReceipt(c tele.Context, state *ConversationState, split bo
 		return c.Send("❌ 無法取得用戶資訊")
 	}
 
-	analysis := state.ReceiptAnalysis
-	day := state.ReceiptDay
+	analysis := receipt.Analysis
+	day := receipt.Day
 	if day.IsZero() {
 		day = h.userService.Today(telegramUserID)
 	}
-	result, err := h.expenseService.CreateFromAnalysis(ctx, state.Trip, expense.ReceiptRequest{
+	result, err := h.expenseService.CreateFromAnalysis(ctx, receipt.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
-		Image:      state.ReceiptImage,
+		Image:      receipt.Image,
 		PaidByID:   u.BackendUserID,
 		ShoppedAt:  day,
 		SplitItems: split,
@@ -834,9 +855,9 @@ func (h *Handler) fileReceipt(c tele.Context, state *ConversationState, split bo
 
 	var msg string
 	if split {
-		msg = splitReceiptMessage(state.Trip, analysis, result)
+		msg = splitReceiptMessage(receipt.Trip, analysis, result)
 	} else {
-		msg = expenseCard("✅ 已新增消費記錄", state.Trip, &domain.Expense{
+		msg = expenseCard("✅ 已新增消費記錄", receipt.Trip, &domain.Expense{
 			Name:     analysis.Summary,
 			Price:    analysis.Total,
 			Currency: analysis.Currency,
