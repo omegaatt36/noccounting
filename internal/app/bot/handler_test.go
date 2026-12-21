@@ -146,6 +146,11 @@ func (m *spyBotAPI) Edit(_ tele.Editable, _ any, _ ...any) (*tele.Message, error
 }
 
 type spyContext struct {
+	// Embedded so the spy keeps compiling when telebot adds methods to
+	// Context; calling one the spy does not override panics on the nil
+	// interface, which flags a handler that started using it.
+	tele.Context
+
 	sender    *tele.User
 	message   *tele.Message
 	callback  *tele.Callback
@@ -156,42 +161,26 @@ type spyContext struct {
 	args      []string
 }
 
-func (m *spyContext) Bot() tele.API                                { return m.bot }
-func (m *spyContext) Update() tele.Update                          { return tele.Update{} }
-func (m *spyContext) Message() *tele.Message                       { return m.message }
-func (m *spyContext) Callback() *tele.Callback                     { return m.callback }
-func (m *spyContext) Query() *tele.Query                           { return nil }
-func (m *spyContext) InlineResult() *tele.InlineResult             { return nil }
-func (m *spyContext) ShippingQuery() *tele.ShippingQuery           { return nil }
-func (m *spyContext) PreCheckoutQuery() *tele.PreCheckoutQuery     { return nil }
-func (m *spyContext) Payment() *tele.Payment                       { return nil }
-func (m *spyContext) Poll() *tele.Poll                             { return nil }
-func (m *spyContext) PollAnswer() *tele.PollAnswer                 { return nil }
-func (m *spyContext) ChatMember() *tele.ChatMemberUpdate           { return nil }
-func (m *spyContext) ChatJoinRequest() *tele.ChatJoinRequest       { return nil }
-func (m *spyContext) Migration() (int64, int64)                    { return 0, 0 }
-func (m *spyContext) Topic() *tele.Topic                           { return nil }
-func (m *spyContext) Boost() *tele.BoostUpdated                    { return nil }
-func (m *spyContext) BoostRemoved() *tele.BoostRemoved             { return nil }
-func (m *spyContext) PurchasedPaidMedia() *tele.PaidMediaPurchased { return nil }
-func (m *spyContext) Sender() *tele.User                           { return m.sender }
-func (m *spyContext) Chat() *tele.Chat                             { return nil }
-func (m *spyContext) Recipient() tele.Recipient                    { return m.sender }
+func (m *spyContext) Bot() tele.API            { return m.bot }
+func (m *spyContext) Update() tele.Update      { return tele.Update{} }
+func (m *spyContext) Message() *tele.Message   { return m.message }
+func (m *spyContext) Callback() *tele.Callback { return m.callback }
+func (m *spyContext) Sender() *tele.User       { return m.sender }
+func (m *spyContext) Args() []string           { return m.args }
+
 func (m *spyContext) Text() string {
 	if m.message != nil {
 		return m.message.Text
 	}
 	return ""
 }
-func (m *spyContext) ThreadID() int           { return 0 }
-func (m *spyContext) Entities() tele.Entities { return nil }
+
 func (m *spyContext) Data() string {
 	if m.callback != nil {
 		return m.callback.Data
 	}
 	return ""
 }
-func (m *spyContext) Args() []string { return m.args }
 
 func (m *spyContext) Send(what any, opts ...any) error {
 	m.sentMsgs = append(m.sentMsgs, what)
@@ -199,31 +188,10 @@ func (m *spyContext) Send(what any, opts ...any) error {
 	return nil
 }
 
-func (m *spyContext) SendAlbum(_ tele.Album, _ ...any) error     { return nil }
-func (m *spyContext) Reply(_ any, _ ...any) error                { return nil }
-func (m *spyContext) Forward(_ tele.Editable, _ ...any) error    { return nil }
-func (m *spyContext) ForwardTo(_ tele.Recipient, _ ...any) error { return nil }
-func (m *spyContext) Edit(_ any, _ ...any) error                 { return nil }
-func (m *spyContext) EditCaption(_ string, _ ...any) error       { return nil }
-func (m *spyContext) EditOrSend(_ any, _ ...any) error           { return nil }
-func (m *spyContext) EditOrReply(_ any, _ ...any) error          { return nil }
-func (m *spyContext) Delete() error                              { return nil }
-func (m *spyContext) DeleteAfter(_ time.Duration) *time.Timer    { return nil }
-func (m *spyContext) Notify(_ tele.ChatAction) error             { return nil }
-func (m *spyContext) Ship(_ ...any) error                        { return nil }
-func (m *spyContext) Accept(_ ...string) error                   { return nil }
-func (m *spyContext) Answer(_ *tele.QueryResponse) error         { return nil }
-func (m *spyContext) AnswerGuest(_ tele.Result) error            { return nil }
-
 func (m *spyContext) Respond(resp ...*tele.CallbackResponse) error {
 	m.responded = append(m.responded, resp...)
 	return nil
 }
-
-func (m *spyContext) RespondText(_ string) error  { return nil }
-func (m *spyContext) RespondAlert(_ string) error { return nil }
-func (m *spyContext) Get(_ string) any            { return nil }
-func (m *spyContext) Set(_ string, _ any)         {}
 
 var testTrip = domain.Trip{ID: 3, Title: "2026 Tokyo", Currency: domain.CurrencyTWD}
 
