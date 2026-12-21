@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1016,5 +1017,60 @@ func TestHandlePhoto_AlreadyPending_PreservesReceipt(t *testing.T) {
 	}
 	if len(ctx.sentMsgs) != 1 || !strings.Contains(ctx.sentMsgs[0].(string), "還有一筆收據待確認") {
 		t.Fatalf("messages: %v", ctx.sentMsgs)
+	}
+}
+
+func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
+	tests := []struct {
+		name        string
+		analysis    *domain.ReceiptAnalysis
+		wantActions []string
+		wantWarning string
+	}{
+		{
+			name:        "lines within the total may be split",
+			analysis:    newTestAnalysis(),
+			wantActions: []string{"single", "split", "toggle_method", "cancel"},
+		},
+		{
+			name: "lines over the total are filed whole",
+			analysis: &domain.ReceiptAnalysis{
+				Summary: "藥妝店", Currency: domain.CurrencyJPY, Total: 900,
+				Items: []domain.ReceiptItem{{Name: "a", Price: 600}, {Name: "b", Price: 400}},
+			},
+			wantActions: []string{"single", "toggle_method", "cancel"},
+			wantWarning: "品項加總",
+		},
+		{
+			name:        "no lines leaves nothing to split",
+			analysis:    &domain.ReceiptAnalysis{Summary: "x", Currency: domain.CurrencyJPY, Total: 900},
+			wantActions: []string{"single", "toggle_method", "cancel"},
+		},
+		{
+			name:        "no total can only be cancelled",
+			analysis:    &domain.ReceiptAnalysis{Summary: "x", Currency: domain.CurrencyJPY},
+			wantActions: []string{"cancel"},
+			wantWarning: "讀不到合計",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newTestHandler(&spyAccountingRepo{}, nil)
+
+			text, keyboard := h.renderReceiptMessage(domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, tt.analysis)
+
+			var actions []string
+			for _, row := range keyboard.InlineKeyboard {
+				for _, btn := range row {
+					actions = append(actions, btn.Data)
+				}
+			}
+			if !slices.Equal(actions, tt.wantActions) {
+				t.Errorf("actions = %q, want %q", actions, tt.wantActions)
+			}
+			if tt.wantWarning != "" && !strings.Contains(text, tt.wantWarning) {
+				t.Errorf("message %q does not warn %q", text, tt.wantWarning)
+			}
+		})
 	}
 }

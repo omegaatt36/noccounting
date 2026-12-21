@@ -12,3 +12,9 @@ var ErrUnsupportedSplit = errors.New("custom split edits are not supported")
 var ErrExpenseNotFound = errors.New("expense not found")
 
 var ErrUnsupportedCurrency = errors.New("unsupported currency")
+
+// ErrReceiptWithoutTotal: neither the receipt's total nor its lines could be read.
+var ErrReceiptWithoutTotal = errors.New("the receipt has no total")
+
+// ErrReceiptItemsExceedTotal: a receipt whose lines add up to more than its total cannot be split without recording more than was paid.
+var ErrReceiptItemsExceedTotal = errors.New("the receipt's lines add up to more than its total")

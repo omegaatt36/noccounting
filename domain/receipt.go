@@ -15,3 +15,22 @@ type ReceiptAnalysis struct {
 	Category      Category
 	PaymentMethod PaymentMethod
 }
+
+// ItemsTotal is what the priced lines add up to. A line at zero or below, such
+// as a discount the model listed anyway, is left out, as a split leaves it out.
+func (a *ReceiptAnalysis) ItemsTotal() uint64 {
+	var sum uint64
+	for _, item := range a.Items {
+		if item.Price > 0 {
+			sum += uint64(item.Price)
+		}
+	}
+	return sum
+}
+
+// ItemsExceedTotal reports lines that add up to more than was paid, as when the
+// model lists prices before a discount or lists the total itself as a line:
+// filing them one by one would record more than the receipt.
+func (a *ReceiptAnalysis) ItemsExceedTotal() bool {
+	return a.ItemsTotal() > a.Total
+}
