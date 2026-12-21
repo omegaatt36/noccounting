@@ -221,7 +221,7 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fields.shoppedAt.IsZero() {
-		now := h.nowFor(r, caller)
+		now := h.nowFor(r, caller, selected)
 		fields.shoppedAt = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	}
 
@@ -520,7 +520,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 	// day that cannot be right is withheld, leaving the form at today. The trip
 	// is not known here, so the undated-trip bounds apply.
 	var shoppedAt string
-	now := h.nowFor(r, caller)
+	now := h.nowFor(r, caller, domain.Trip{})
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	if day := expense.ReceiptDay(analysis, domain.Trip{}, today); !analysis.Date.IsZero() && day.Equal(analysis.Date) {
 		shoppedAt = day.Format(time.DateOnly)

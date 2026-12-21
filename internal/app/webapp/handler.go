@@ -45,7 +45,8 @@ func NewHandler(userService *user.Service, expenseService *expense.Service, trip
 }
 
 // nowFor is the current time in the caller's timezone as UTC calendar coordinates, so it compares with date-only ShoppedAt values.
-func (h *Handler) nowFor(r *http.Request, caller int64) time.Time {
+// The zone the Mini App reports comes first, then the person's /tz pick or the trip's zone.
+func (h *Handler) nowFor(r *http.Request, caller int64, trip domain.Trip) time.Time {
 	var loc *time.Location
 	if rawTZ := r.FormValue("tz"); rawTZ != "" {
 		if parsed, err := time.LoadLocation(rawTZ); err == nil {
@@ -53,7 +54,7 @@ func (h *Handler) nowFor(r *http.Request, caller int64) time.Time {
 		}
 	}
 	if loc == nil && h.userService != nil {
-		loc = h.userService.Timezone(caller)
+		loc = h.userService.Timezone(caller, trip)
 	}
 	if loc == nil {
 		loc = user.DefaultTimezone()

@@ -43,7 +43,7 @@ task run
 | `/summary` | Balances and transfers |
 | `/rate` | Exchange rates |
 | `/edit` | Edit recent expenses |
-| `/tz` | Set timezone |
+| `/tz` | Set timezone; without one, a JPY trip uses Asia/Tokyo and any other Asia/Taipei |
 | *text* | `拉麵 1200` or `計程車 ¥2,300` in a private chat gets the same card as a receipt |
 | *photo* | Scan a receipt; photos sent together (up to 10) each get their own confirmation, which turns into what was filed with 編輯 and 撤銷 buttons for an hour |
 

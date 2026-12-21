@@ -49,7 +49,7 @@ func (h *Handler) openDashboardRequest(w http.ResponseWriter, r *http.Request) (
 	if rangeStr == "" {
 		rangeStr = "all"
 	}
-	now := h.nowFor(r, caller)
+	now := h.nowFor(r, caller, domain.Trip{})
 	from, to := parseDateRange(rangeStr, now)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
