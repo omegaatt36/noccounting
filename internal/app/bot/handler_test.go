@@ -1191,7 +1191,7 @@ func TestHandlePhoto_FilesUnderThePrintedDay(t *testing.T) {
 	repo := &spyAccountingRepo{uploadResult: "file-id"}
 	analysis := newTestAnalysis()
 	h := newTestHandler(repo, &stubReceiptAnalyzer{result: analysis})
-	analysis.Date = h.userService.Today(testTelegramUserID).AddDate(0, 0, -2)
+	analysis.Date = h.userService.Today(testTelegramUserID, testTrip).AddDate(0, 0, -2)
 	botAPI := &spyBotAPI{fileReader: io.NopCloser(bytes.NewReader([]byte("fake-jpeg-image-data")))}
 
 	photoCtx := newPhotoContext(botAPI)

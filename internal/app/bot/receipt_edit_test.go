@@ -70,7 +70,7 @@ func TestReceiptCard_TypedDayIsTheDayItFilesUnder(t *testing.T) {
 	repo := &spyAccountingRepo{}
 	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
 	id, api := readOne(t, h)
-	yesterday := h.userService.Today(testTelegramUserID).AddDate(0, 0, -1)
+	yesterday := h.userService.Today(testTelegramUserID, testTrip).AddDate(0, 0, -1)
 
 	receiptTap(t, h, api, "receipt|date|"+id)
 	typeText(t, h, api, "昨天")

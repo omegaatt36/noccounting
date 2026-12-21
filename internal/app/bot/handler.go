@@ -170,7 +170,7 @@ func (h *Handler) handleHelp(c tele.Context) error {
   查看目前匯率
 
 /tz [時區]
-  查看並切換統計時區（台灣 Asia/Taipei 或日本 Asia/Tokyo）
+  查看並切換統計時區，預設跟著旅程（日圓的旅程用日本時間）
 
 /cancel
   取消目前的編輯操作
@@ -386,7 +386,7 @@ func (h *Handler) handleReceiptValue(c tele.Context, state *ConversationState, t
 			}
 			r.Analysis.Total = amount
 		case "date":
-			today := h.userService.Today(userID)
+			today := h.userService.Today(userID, r.Trip)
 			day, err := parseDay(text, today)
 			if err != nil {
 				problem = "❌ " + err.Error() + "，請重新輸入："
@@ -526,7 +526,7 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		Trip:     current,
 		Analysis: analysis,
 		Image:    imageData,
-		Day:      expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID)),
+		Day:      expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID, current)),
 	}
 	// The count above is checked before the photo is read; photos of one album
 	// pass it together, so the store has the last word.
@@ -1011,7 +1011,7 @@ func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split boo
 	analysis := receipt.Analysis
 	day := receipt.Day
 	if day.IsZero() {
-		day = h.userService.Today(telegramUserID)
+		day = h.userService.Today(telegramUserID, receipt.Trip)
 	}
 	result, err := h.expenseService.CreateFromAnalysis(ctx, receipt.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
@@ -1226,7 +1226,7 @@ func (h *Handler) handleToday(c tele.Context) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	loc := h.getTimezone(c.Sender().ID)
+	loc := h.userService.Timezone(c.Sender().ID, current)
 	summary, err := h.expenseService.GetTodaySummary(ctx, current, loc)
 	if err != nil {
 		slog.Error("Failed to get today's summary", "error", err)
@@ -1307,18 +1307,22 @@ func receiptCommand(analysis *domain.ReceiptAnalysis) *domain.ReceiptAnalysis {
 	return &command
 }
 
-func (h *Handler) getTimezone(userID int64) *time.Location {
-	return h.userService.Timezone(userID)
-}
-
 func (h *Handler) setTimezone(userID int64, loc *time.Location) {
 	h.userService.SetTimezone(userID, loc)
 }
 
 func (h *Handler) handleTimezone(c tele.Context) error {
-	loc := h.getTimezone(c.Sender().ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	// With no trip the zone is the default one, which is still worth showing.
+	current, _ := h.tripService.Current(ctx, c.Sender().ID)
+	loc := h.userService.Timezone(c.Sender().ID, current)
 	name := loc.String()
 	offset := tzOffsetString(loc)
+	source := "依旅程"
+	if _, picked := h.userService.PickedTimezone(c.Sender().ID); picked {
+		source = "你設定的，重啟後會改回依旅程"
+	}
 
 	payload := strings.TrimSpace(c.Message().Payload)
 	if payload != "" {
@@ -1336,9 +1340,10 @@ func (h *Handler) handleTimezone(c tele.Context) error {
 			keyboard.Data("🇹🇼 台灣 (UTC+8)", "tz", "Asia/Taipei"),
 			keyboard.Data("🇯🇵 日本 (UTC+9)", "tz", "Asia/Tokyo"),
 		),
+		keyboard.Row(keyboard.Data("🧳 跟著旅程", "tz", tzFollowTrip)),
 	)
 
-	return c.Send(fmt.Sprintf("🕒 目前統計時區：%s (%s)\n\n請選擇統計時區：", name, offset), keyboard)
+	return c.Send(fmt.Sprintf("🕒 目前統計時區：%s (%s)，%s\n\n請選擇統計時區：", name, offset, source), keyboard)
 }
 
 func (h *Handler) handleTimezoneCallback(c tele.Context, data string) error {
@@ -1347,6 +1352,11 @@ func (h *Handler) handleTimezoneCallback(c tele.Context, data string) error {
 		return c.Respond(&tele.CallbackResponse{Text: "無效的選擇"})
 	}
 	tzName := parts[1]
+	if tzName == tzFollowTrip {
+		h.userService.ClearTimezone(c.Sender().ID)
+		_ = c.Respond(&tele.CallbackResponse{Text: "已改為跟著旅程"})
+		return c.Send("✅ 時區改為跟著旅程：日圓的旅程用日本時間，其他用台灣時間")
+	}
 	newLoc, err := parseTimezone(tzName)
 	if err != nil {
 		return c.Respond(&tele.CallbackResponse{Text: "無法辨識的時區"})
@@ -1357,6 +1367,9 @@ func (h *Handler) handleTimezoneCallback(c tele.Context, data string) error {
 	}
 	return c.Send(fmt.Sprintf("✅ 已將時區更新為：%s (%s)", newLoc.String(), tzOffsetString(newLoc)))
 }
+
+// tzFollowTrip is the /tz choice that drops a pick so the trip decides.
+const tzFollowTrip = "trip"
 
 func parseTimezone(input string) (*time.Location, error) {
 	cleaned := strings.TrimSpace(input)

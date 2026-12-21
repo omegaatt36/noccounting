@@ -148,7 +148,7 @@ func (h *Handler) handleQuickExpense(c tele.Context, line string) error {
 			Category:      domain.CategoryFood,
 			PaymentMethod: domain.PaymentMethodCash,
 		},
-		Day:       h.userService.Today(c.Sender().ID),
+		Day:       h.userService.Today(c.Sender().ID, current),
 		DayChosen: true,
 	}
 	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {

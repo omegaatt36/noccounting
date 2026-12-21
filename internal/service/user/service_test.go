@@ -43,3 +43,29 @@ func TestService_GetAllUsers(t *testing.T) {
 		t.Fatalf("expected 2 users, got %d", len(users))
 	}
 }
+
+func TestService_TimezoneFollowsTheTripUntilOneIsPicked(t *testing.T) {
+	svc := user.NewService(nil)
+	tokyoTrip := domain.Trip{Currency: domain.CurrencyJPY}
+	taipeiTrip := domain.Trip{Currency: domain.CurrencyTWD}
+
+	if got := svc.Timezone(7, tokyoTrip).String(); got != "Asia/Tokyo" {
+		t.Errorf("a yen trip is in %s, want Asia/Tokyo", got)
+	}
+	if got := svc.Timezone(7, taipeiTrip).String(); got != "Asia/Taipei" {
+		t.Errorf("a TWD trip is in %s, want Asia/Taipei", got)
+	}
+	if got := svc.Timezone(7, domain.Trip{}).String(); got != user.DefaultTimezone().String() {
+		t.Errorf("no trip is in %s, want the default", got)
+	}
+
+	svc.SetTimezone(7, user.DefaultTimezone())
+	if got := svc.Timezone(7, tokyoTrip).String(); got != "Asia/Taipei" {
+		t.Errorf("after picking Taipei a yen trip is in %s, want the pick", got)
+	}
+
+	svc.ClearTimezone(7)
+	if got := svc.Timezone(7, tokyoTrip).String(); got != "Asia/Tokyo" {
+		t.Errorf("after clearing the pick a yen trip is in %s, want Asia/Tokyo", got)
+	}
+}
