@@ -178,6 +178,9 @@ func (h *Handler) handleHelp(c tele.Context) error {
 📸 傳送收據照片
   直接發送收據照片自動辨識記帳
 
+📝 傳一句話記帳
+  例如「拉麵 1200」或「計程車 ¥2,300」，確認後再記
+
 💡 新增消費與完整圖表請使用 Mini App 操作。
 
 📌 分類: %s
@@ -289,8 +292,12 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.R
 		return (&tele.ReplyMarkup{}).Data(label, "receipt", action, receipt.ID)
 	}
 
+	icon := "📸"
+	if len(receipt.Image) == 0 {
+		icon = "📝"
+	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "📸 %s\n%s\n\n", analysis.Summary, tripLine(current))
+	fmt.Fprintf(&sb, "%s %s\n%s\n\n", icon, analysis.Summary, tripLine(current))
 	for i, item := range analysis.Items {
 		fmt.Fprintf(&sb, "%d. %s %s %s\n",
 			i+1, format.CategoryEmoji(item.Category), format.ReceiptName(item), format.Money(analysis.Currency, decimal.NewFromInt(item.Price)))
@@ -547,12 +554,11 @@ func show(c tele.Context, msg *tele.Message, what any, opts ...any) error {
 func (h *Handler) handleText(c tele.Context) error {
 	userID := c.Sender().ID
 	state := h.convManager.GetState(userID)
+	text := strings.TrimSpace(c.Text())
 
 	if state == nil {
-		return nil
+		return h.handleQuickExpense(c, text)
 	}
-
-	text := strings.TrimSpace(c.Text())
 
 	switch state.Step {
 	case StepEditValue:
