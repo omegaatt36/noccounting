@@ -11,6 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/omegaatt36/noccounting/domain"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 type TodaySummary struct {
@@ -218,6 +219,12 @@ type ReceiptRequest struct {
 	PaidByID   string
 	ShoppedAt  time.Time
 	SplitItems bool
+	// ReceiptURL is a file already uploaded for this receipt; when set, Image is not uploaded again.
+	ReceiptURL string
+	// ParticipantIDs share every line; empty means everyone on the trip.
+	ParticipantIDs []string
+	// ExchangeRate is the rate for a receipt in another currency than the trip's; zero leaves it to the backend.
+	ExchangeRate decimal.Decimal
 }
 
 type ReceiptResult struct {
@@ -260,15 +267,19 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 	// With no priced line there is nothing to split into, so the receipt is filed whole.
 	split := req.SplitItems && len(lines) > 0
 
-	defaultSplit := &domain.Expense{}
+	defaultSplit := &domain.Expense{ParticipantIDs: req.ParticipantIDs}
 	if err := s.defaultParticipants(ctx, trip, defaultSplit); err != nil {
 		return result, err
 	}
 
-	receiptURL, err := s.UploadReceiptImage(ctx, trip, req.Image)
-	if err != nil {
-		slog.Warn("failed to upload the receipt image; filing without it", "error", err)
-		result.ReceiptMissing = true
+	receiptURL := req.ReceiptURL
+	if receiptURL == "" {
+		var err error
+		receiptURL, err = s.UploadReceiptImage(ctx, trip, req.Image)
+		if err != nil {
+			slog.Warn("failed to upload the receipt image; filing without it", "error", err)
+			result.ReceiptMissing = true
+		}
 	}
 
 	if !split {
@@ -276,6 +287,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			Name:           analysis.Summary,
 			Price:          analysis.Total,
 			Currency:       analysis.Currency,
+			ExchangeRate:   req.ExchangeRate,
 			Category:       category,
 			Method:         method,
 			PaidByID:       req.PaidByID,
@@ -293,7 +305,14 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 	}
 
 	var firstErr error
-	for _, item := range lines {
+	// One form filed as several lines: each line gets its own idempotency key,
+	// or the backend would answer every line after the first with the first one.
+	key := idempotency.Key(ctx)
+	for i, item := range lines {
+		lineCtx := ctx
+		if key != "" {
+			lineCtx = idempotency.WithKey(ctx, fmt.Sprintf("%s-%d", key, i+1))
+		}
 		itemCat := item.Category
 		if !itemCat.IsValid() {
 			itemCat = category
@@ -302,6 +321,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			Name:           item.Name,
 			Price:          uint64(item.Price),
 			Currency:       analysis.Currency,
+			ExchangeRate:   req.ExchangeRate,
 			Category:       itemCat,
 			Method:         method,
 			PaidByID:       req.PaidByID,
@@ -309,7 +329,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			ReceiptURL:     receiptURL,
 			ParticipantIDs: defaultSplit.ParticipantIDs,
 		}
-		if err := s.CreateExpense(ctx, trip, expense); err != nil {
+		if err := s.CreateExpense(lineCtx, trip, expense); err != nil {
 			slog.Warn("failed to create expense for receipt item", "item", item.Name, "error", err)
 			result.Failed = append(result.Failed, item)
 			if firstErr == nil {

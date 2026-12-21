@@ -12,6 +12,7 @@ import {
   clearFields,
   formatDate,
   isEditing,
+  offerSplit,
   renewRequestId,
   selectTab,
   setDate,
@@ -106,6 +107,17 @@ const RECEIPT_SHORT_EDGE = 1600;
 const RECEIPT_LONG_EDGE = 4096;
 const RECEIPT_QUALITY = 0.85;
 
+// splittableLines counts the priced lines when splitting files the right amount:
+// lines that add up to more than the total (a discount the model missed) cannot be split.
+function splittableLines(items: unknown, total: unknown): number {
+  if (!Array.isArray(items) || typeof total !== "number" || total <= 0) return 0;
+  const prices = items
+    .map((item) => (typeof item?.price === "number" ? item.price : 0))
+    .filter((price) => price > 0);
+  const sum = prices.reduce((a, b) => a + b, 0);
+  return sum > 0 && sum <= total ? prices.length : 0;
+}
+
 export async function shrinkReceipt(file: File): Promise<Blob> {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -192,6 +204,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
             ? JSON.stringify(data.receipt_items)
             : "";
       }
+      offerSplit(splittableLines(data.receipt_items, data.total));
 
       if (data.currency) {
         selectTab("currency-tabs", data.currency);

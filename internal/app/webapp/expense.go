@@ -46,6 +46,8 @@ type expenseFields struct {
 	// expense is saved.
 	receiptToken string
 	receiptItems []domain.ReceiptItem
+	// split files a scanned receipt as one expense per line, as the bot's 拆開記 does.
+	split bool
 }
 
 type receiptItemWire struct {
@@ -107,6 +109,7 @@ func parseExpenseFields(r *http.Request, base domain.Currency) (expenseFields, e
 	}
 
 	fields.participants = participantsOf(r)
+	fields.split = r.PostFormValue("split") == "1"
 	fields.receiptToken = strings.TrimSpace(r.PostFormValue("receipt_token"))
 	if rawItems := strings.TrimSpace(r.PostFormValue("receipt_items")); rawItems != "" {
 		var wire []receiptItemWire
@@ -261,6 +264,21 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 	}
 	receiptNote := h.attachReceipt(ctx, selected, fields.receiptToken, expense)
 
+	if fields.split && len(fields.receiptItems) > 0 {
+		result, ok := h.createSplit(ctx, selected, fields, expense, receiptNote)
+		if !ok {
+			h.submissions.abandon(requestID)
+			fail(result.Description)
+			return
+		}
+		h.receipts.discard(fields.receiptToken)
+		if requestID != "" {
+			h.submissions.finish(requestID, result)
+		}
+		h.renderResult(w, r, result)
+		return
+	}
+
 	if err := h.expenseService.CreateExpense(ctx, selected, expense); err != nil {
 		h.submissions.abandon(requestID)
 		slog.Error("Failed to create expense", "error", err)
@@ -285,6 +303,50 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 }
 
 const maxRequestIDLen = 64
+
+// createSplit files the scanned receipt one line per expense through the same
+// service the bot uses, so both split the same way (a remainder line for tax
+// and fees, a refusal when the lines add up to more than the total). The
+// result is false only when no line was filed.
+func (h *Handler) createSplit(ctx context.Context, trip domain.Trip, fields expenseFields, whole *domain.Expense, receiptNote string) (resultData, bool) {
+	analysis := &domain.ReceiptAnalysis{
+		Summary:       fields.name,
+		Currency:      fields.currency,
+		Total:         fields.price,
+		Category:      fields.category,
+		PaymentMethod: fields.method,
+		Items:         fields.receiptItems,
+	}
+	filed, err := h.expenseService.CreateFromAnalysis(ctx, trip, expense.ReceiptRequest{
+		Analysis:       analysis,
+		PaidByID:       whole.PaidByID,
+		ShoppedAt:      fields.shoppedAt,
+		SplitItems:     true,
+		ReceiptURL:     whole.ReceiptURL,
+		ParticipantIDs: fields.participants,
+		ExchangeRate:   fields.exchangeRate,
+	})
+	switch {
+	case errors.Is(err, domain.ErrReceiptItemsExceedTotal):
+		return resultData{Description: "品項加總比合計多，可能有折扣沒算進去，請改成整筆記"}, false
+	case errors.Is(err, domain.ErrNotOnTrip):
+		return resultData{Description: "付款人或分攤的人不在這趟旅行裡"}, false
+	case err != nil:
+		slog.Error("Failed to file a split receipt", "error", err)
+		return resultData{Description: "新增失敗，請稍後再試"}, false
+	}
+
+	// The answer is a toast, so it names the count, not every line; 明細 lists them.
+	description := fmt.Sprintf("共 %s，記成 %d 筆", format.Money(fields.currency, decimal.NewFromUint64(fields.price)), len(filed.Filed))
+	if len(filed.Failed) > 0 {
+		description += fmt.Sprintf("，%d 項沒有記到，請手動補記", len(filed.Failed))
+	}
+	return resultData{
+		Success:     true,
+		Title:       "📋 " + fields.name,
+		Description: description + receiptNote,
+	}, true
+}
 
 func (h *Handler) attachReceipt(ctx context.Context, trip domain.Trip, token string, expense *domain.Expense) string {
 	if token == "" {

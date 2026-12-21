@@ -78,6 +78,7 @@ export function clearFields(): void {
   if (price) price.value = "";
   if (receiptToken) receiptToken.value = "";
   if (receiptItems) receiptItems.value = "";
+  offerSplit(0);
   renewRequestId();
 
   const display = $("numpad-display");
@@ -91,4 +92,16 @@ export function clearFields(): void {
   }
   $("name-error")?.classList.add("hidden");
   $("price-error")?.classList.add("hidden");
+}
+
+// offerSplit shows 拆開記 for a scanned receipt with at least two lines, and
+// hides and unticks it otherwise; 0 lines is how a cleared form says so.
+export function offerSplit(lines: number): void {
+  const row = $("split-row");
+  const toggle = $("split-toggle") as HTMLInputElement | null;
+  const label = $("split-label");
+  const show = lines >= 2;
+  row?.classList.toggle("hidden", !show);
+  if (toggle && !show) toggle.checked = false;
+  if (label && show) label.textContent = `拆開記：${lines} 項各記一筆`;
 }
