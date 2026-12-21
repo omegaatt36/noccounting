@@ -69,6 +69,10 @@ templ ExpenseForm() {
 				</span>
 			</span>
 		</div>
+		<label id="split-row" class="hidden flex items-center gap-2 pb-1 text-sm text-foreground">
+			<input type="checkbox" id="split-toggle" name="split" value="1" class="size-4 accent-primary"/>
+			<span id="split-label">拆開記</span>
+		</label>
 		<div id="receipt-edit-row" class="hidden space-y-2 pb-1">
 			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
 			<div class="flex items-center justify-between">

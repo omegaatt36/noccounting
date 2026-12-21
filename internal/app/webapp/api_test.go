@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -832,5 +833,47 @@ func TestHandleRecordTransfer_AFailureIsShownAboveTheSettlement(t *testing.T) {
 
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "記錄失敗，請稍後再試") {
 		t.Errorf("status %d, body:\n%s\nwant a 200 that says recording failed", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleCreateExpense_SplitFilesEachScannedLine(t *testing.T) {
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "8"}, {ID: "3"}}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	form := expenseForm(map[string]string{
+		"name": "超商", "price": "300", "split": "1", "request_id": "req-9",
+		"receipt_items": `[{"name":"飯糰","price":120,"category":"food"},{"name":"雜誌","price":150,"category":"shopping"}]`,
+	})
+	form["participants"] = []string{"8"}
+
+	body := post(t, handler.handleCreateExpense, "/api/expense", form).Body.String()
+
+	var got []string
+	for _, e := range repo.created {
+		got = append(got, fmt.Sprintf("%s %d %s %v", e.Name, e.Price, e.Category, e.ParticipantIDs))
+	}
+	want := []string{"飯糰 120 food [8]", "雜誌 150 shopping [8]", "稅金／服務費等 30 food [8]"}
+	if !slices.Equal(got, want) {
+		t.Errorf("filed %q, want %q", got, want)
+	}
+	if keys := []string{"req-9-1", "req-9-2", "req-9-3"}; !slices.Equal(repo.createKeys, keys) {
+		t.Errorf("idempotency keys = %q, want one per line %q", repo.createKeys, keys)
+	}
+	if !strings.Contains(body, "記成 3 筆") {
+		t.Errorf("answer does not say how many lines were filed:\n%s", body)
+	}
+}
+
+func TestHandleCreateExpense_SplitRefusesLinesThatAddUpToMoreThanTheTotal(t *testing.T) {
+	repo := &stubAccountingRepo{}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	form := expenseForm(map[string]string{
+		"price": "200", "split": "1",
+		"receipt_items": `[{"name":"A","price":150},{"name":"B","price":150}]`,
+	})
+
+	body := post(t, handler.handleCreateExpense, "/api/expense", form).Body.String()
+
+	if len(repo.created) != 0 || !strings.Contains(body, "請改成整筆記") {
+		t.Errorf("filed %d expenses with answer:\n%s\nwant nothing filed and a note to file it whole", len(repo.created), body)
 	}
 }
