@@ -189,8 +189,10 @@ type ReceiptRequest struct {
 }
 
 type ReceiptResult struct {
-	Filed  []domain.ReceiptItem
-	Failed []domain.ReceiptItem
+	Filed []domain.ReceiptItem
+	// ExpenseIDs are the expenses Filed became, in the same order.
+	ExpenseIDs []string
+	Failed     []domain.ReceiptItem
 	// ReceiptMissing is set when there was an image that could not be attached.
 	ReceiptMissing bool
 }
@@ -254,6 +256,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			return result, err
 		}
 		result.Filed = []domain.ReceiptItem{{Name: analysis.Summary, Price: int64(analysis.Total), Category: category}}
+		result.ExpenseIDs = []string{expense.ID}
 		return result, nil
 	}
 
@@ -283,6 +286,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			continue
 		}
 		result.Filed = append(result.Filed, item)
+		result.ExpenseIDs = append(result.ExpenseIDs, expense.ID)
 	}
 
 	if len(result.Filed) == 0 && firstErr != nil {
