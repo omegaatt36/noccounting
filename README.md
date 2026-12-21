@@ -44,6 +44,7 @@ task run
 | `/rate` | Exchange rates |
 | `/edit` | Edit recent expenses |
 | `/tz` | Set timezone |
+| *text* | `拉麵 1200` or `計程車 ¥2,300` in a private chat gets the same card as a receipt |
 | *photo* | Scan a receipt; photos sent together (up to 10) each get their own confirmation, which turns into what was filed with 編輯 and 撤銷 buttons for an hour |
 
 Currencies are TWD and JPY, with rates from [FinMind](https://finmindtrade.com/). Categories and payment methods follow TREK's own sets.
