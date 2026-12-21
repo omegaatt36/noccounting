@@ -153,6 +153,30 @@ func (s *Service) UploadReceiptImage(ctx context.Context, trip domain.Trip, imag
 	return s.repo.UploadFile(ctx, trip, tmpPath)
 }
 
+// receiptLookback bounds how old a receipt's day may be on an undated trip: an
+// older day is more likely a misread year than a receipt kept that long.
+const receiptLookback = 366 * 24 * time.Hour
+
+// ReceiptDay is the day to file a receipt under: the day printed on it when that
+// day is plausible, else today. A day after today, outside a dated trip, or over
+// a year old on an undated one is taken for a misreading. Both days are calendar
+// days at UTC midnight.
+func ReceiptDay(analysis *domain.ReceiptAnalysis, trip domain.Trip, today time.Time) time.Time {
+	day := analysis.Date
+	switch {
+	case day.IsZero(), day.After(today):
+		return today
+	case trip.HasDates():
+		if trip.Contains(day) {
+			return day
+		}
+		return today
+	case today.Sub(day) > receiptLookback:
+		return today
+	}
+	return day
+}
+
 // RemainderName is the line a split receipt gets for what its items do not add up to (tax, service fees), so the lines sum to the total.
 const RemainderName = "稅金／服務費等"
 

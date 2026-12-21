@@ -1057,7 +1057,7 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newTestHandler(&spyAccountingRepo{}, nil)
 
-			text, keyboard := h.renderReceiptMessage(domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, tt.analysis)
+			text, keyboard := h.renderReceiptMessage(domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, tt.analysis, time.Now())
 
 			var actions []string
 			for _, row := range keyboard.InlineKeyboard {
@@ -1072,5 +1072,30 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 				t.Errorf("message %q does not warn %q", text, tt.wantWarning)
 			}
 		})
+	}
+}
+
+func TestHandlePhoto_FilesUnderThePrintedDay(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "file-id"}
+	analysis := newTestAnalysis()
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: analysis})
+	analysis.Date = h.userService.Today(testTelegramUserID).AddDate(0, 0, -2)
+	botAPI := &spyBotAPI{fileReader: io.NopCloser(bytes.NewReader([]byte("fake-jpeg-image-data")))}
+
+	photoCtx := newPhotoContext(botAPI)
+	if err := h.handlePhoto(photoCtx); err != nil {
+		t.Fatalf("handlePhoto returned error: %v", err)
+	}
+	shown, _ := photoCtx.sentMsgs[len(photoCtx.sentMsgs)-1].(string)
+	if !strings.Contains(shown, analysis.Date.Format("2006/01/02")) {
+		t.Errorf("confirmation %q does not show the day it will file under", shown)
+	}
+
+	state := h.convManager.GetState(testTelegramUserID)
+	if err := h.handleReceiptCallback(newCallbackContext(botAPI, "receipt|single"), state, "receipt|single"); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.createdExpenses[0].ShoppedAt; !got.Equal(analysis.Date) {
+		t.Errorf("ShoppedAt = %v, want the day printed on the receipt %v", got, analysis.Date)
 	}
 }
