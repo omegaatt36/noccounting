@@ -88,8 +88,9 @@ The image's `HEALTHCHECK` runs `noccounting healthcheck`, which asks `/ready` on
 ## Development
 
 ```sh
-task test    # unit tests, plus browser end-to-end tests that need Chrome (skipped without it)
-task e2e     # the browser tests alone
+task generate  # templ, TypeScript and CSS output, none of it checked in
+task test      # unit tests, plus browser end-to-end tests that need Chrome (skipped without it)
+task e2e       # the browser tests alone
 ```
 
 The Mini App is served under a strict Content-Security-Policy: no inline scripts, and only `telegram.org`'s SDK from outside. htmx is vendored in `static/` (`task htmx` re-downloads it) rather than loaded from a CDN. The page follows Telegram's light or dark theme.
