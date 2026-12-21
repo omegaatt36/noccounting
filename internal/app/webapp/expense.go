@@ -17,6 +17,7 @@ import (
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/app/format"
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components"
+	"github.com/omegaatt36/noccounting/internal/service/expense"
 	"github.com/omegaatt36/noccounting/internal/service/trip"
 	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
@@ -422,15 +423,17 @@ func (h *Handler) handleDeleteExpense(w http.ResponseWriter, r *http.Request) {
 }
 
 type analyzeReceiptResponse struct {
-	Success      bool                 `json:"success"`
-	Summary      string               `json:"summary,omitempty"`
-	Currency     domain.Currency      `json:"currency,omitempty"`
-	Total        uint64               `json:"total,omitempty"`
-	Category     domain.Category      `json:"category,omitempty"`
-	Method       domain.PaymentMethod `json:"method,omitempty"`
-	ReceiptToken string               `json:"receipt_token,omitempty"`
-	ReceiptItems []receiptItemWire    `json:"receipt_items,omitempty"`
-	Error        string               `json:"error,omitempty"`
+	Success  bool                 `json:"success"`
+	Summary  string               `json:"summary,omitempty"`
+	Currency domain.Currency      `json:"currency,omitempty"`
+	Total    uint64               `json:"total,omitempty"`
+	Category domain.Category      `json:"category,omitempty"`
+	Method   domain.PaymentMethod `json:"method,omitempty"`
+	// ShoppedAt is the plausible day printed on the receipt, YYYY-MM-DD, or empty.
+	ShoppedAt    string            `json:"shopped_at,omitempty"`
+	ReceiptToken string            `json:"receipt_token,omitempty"`
+	ReceiptItems []receiptItemWire `json:"receipt_items,omitempty"`
+	Error        string            `json:"error,omitempty"`
 }
 
 const (
@@ -476,7 +479,8 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := h.requireAuth(w, r); !ok {
+	caller, ok := h.requireAuth(w, r)
+	if !ok {
 		return
 	}
 
@@ -512,6 +516,16 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The form shows the day, so a misread one is the user's to correct; only a
+	// day that cannot be right is withheld, leaving the form at today. The trip
+	// is not known here, so the undated-trip bounds apply.
+	var shoppedAt string
+	now := h.nowFor(r, caller)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if day := expense.ReceiptDay(analysis, domain.Trip{}, today); !analysis.Date.IsZero() && day.Equal(analysis.Date) {
+		shoppedAt = day.Format(time.DateOnly)
+	}
+
 	var wireItems []receiptItemWire
 	for _, item := range analysis.Items {
 		wireItems = append(wireItems, receiptItemWire{
@@ -528,6 +542,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		Total:        analysis.Total,
 		Category:     analysis.Category,
 		Method:       analysis.PaymentMethod,
+		ShoppedAt:    shoppedAt,
 		ReceiptToken: h.receipts.put(imgBytes),
 		ReceiptItems: wireItems,
 	})

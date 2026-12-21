@@ -72,7 +72,8 @@ Respond ONLY with valid JSON in this exact format:
     {"name": "ラーメン", "name_zh": "拉麵", "price": 1200, "category": "food"}
   ],
   "currency": "JPY",
-  "total": 1200
+  "total": 1200,
+  "date": "2026-04-03"
 }
 
 Rules:
@@ -84,6 +85,7 @@ Rules:
 - Each item's "category" must be exactly one of: %s.
 - Currency must be either "TWD" or "JPY".
 - Price must be a positive integer with no decimals.
+- "date" is the purchase date printed on the receipt, as YYYY-MM-DD in the Gregorian calendar. Convert an era year: 令和 N is 2018+N, 平成 N is 1988+N, and 民國 N (Taiwan) is 1911+N. If no date is printed, or it cannot be read, use "".
 - Do NOT include discount items, tax adjustments, service fees, or set-deal breakdowns (e.g. セット値引き, discount, tax, etc.). Only list the actual goods or services purchased.
 - When a receipt shows a set meal with sub-items and discounts, list the set as a single item with its final set price, or list only the main items with their final prices after discount. Do NOT include negative prices.`
 
@@ -253,6 +255,7 @@ func (r receiptResponse) toDomain() (*domain.ReceiptAnalysis, error) {
 		Total:         amount(r.Total),
 		Category:      category,
 		PaymentMethod: paymentMethod,
+		Date:          receiptDate(r.Date),
 	}
 	// A total the model left out is the sum of its lines, the closest reading of
 	// what was paid; one it did give is kept even when the lines disagree.
@@ -260,6 +263,16 @@ func (r receiptResponse) toDomain() (*domain.ReceiptAnalysis, error) {
 		analysis.Total = analysis.ItemsTotal()
 	}
 	return analysis, nil
+}
+
+// receiptDate is the day the model read, or zero for an answer that is not a
+// day: whether the day is a plausible one is the caller's to judge.
+func receiptDate(raw string) time.Time {
+	day, err := time.Parse(time.DateOnly, strings.TrimSpace(raw))
+	if err != nil {
+		return time.Time{}
+	}
+	return day
 }
 
 func slug(raw string) string {
@@ -312,6 +325,7 @@ type receiptResponse struct {
 	Items         []receiptItemResponse `json:"items"`
 	Currency      string                `json:"currency"`
 	Total         float64               `json:"total"`
+	Date          string                `json:"date"`
 }
 
 type receiptItemResponse struct {

@@ -90,6 +90,32 @@ func TestOCRTotalsTheLinesWhenTheTotalIsMissing(t *testing.T) {
 	}
 }
 
+func TestOCRReadsThePrintedDay(t *testing.T) {
+	tests := []struct {
+		name string
+		date string
+		want time.Time
+	}{
+		{name: "a Gregorian day", date: `"2026-04-03"`, want: time.Date(2026, 4, 3, 0, 0, 0, 0, time.UTC)},
+		{name: "no day", date: `""`},
+		{name: "an answer that is not a day", date: `"令和8年4月3日"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			analyzer := NewAnalyzer("https://example.test", "key", "model")
+			analyzer.httpClient.Transport = &spyTransport{content: `{"summary":"x","currency":"JPY","total":100,"date":` + tt.date + `}`}
+
+			analysis, err := analyzer.Analyze(context.Background(), []byte("not-an-image"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !analysis.Date.Equal(tt.want) {
+				t.Errorf("Date = %v, want %v", analysis.Date, tt.want)
+			}
+		})
+	}
+}
+
 func TestOCRParseErrorWrapsSyntaxError(t *testing.T) {
 	transport := &spyTransport{content: "not json at all"}
 	analyzer := NewAnalyzer("https://example.test", "key", "model")

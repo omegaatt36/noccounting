@@ -31,6 +31,8 @@ type ConversationState struct {
 	ReceiptImage    []byte
 	ReceiptCategory domain.Category
 	ReceiptMethod   domain.PaymentMethod
+	// ReceiptDay is the day the receipt is filed under, chosen when it was read.
+	ReceiptDay time.Time
 }
 
 const defaultConversationTTL = 15 * time.Minute

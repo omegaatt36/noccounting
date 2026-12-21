@@ -276,7 +276,7 @@ func (h *Handler) handleCancel(c tele.Context) error {
 	return c.Send("❌ 已取消操作")
 }
 
-func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.ReceiptAnalysis) (string, *tele.ReplyMarkup) {
+func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.ReceiptAnalysis, day time.Time) (string, *tele.ReplyMarkup) {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "📸 %s\n%s\n\n", analysis.Summary, tripLine(current))
 	for i, item := range analysis.Items {
@@ -286,6 +286,7 @@ func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.Rec
 	fmt.Fprintf(&sb, "\n💰 合計: %s\n", format.Money(analysis.Currency, decimal.NewFromUint64(analysis.Total)))
 	fmt.Fprintf(&sb, "📂 分類: %s\n", format.Category(analysis.Category))
 	fmt.Fprintf(&sb, "💳 付款方式: %s\n", format.PaymentLabel(analysis.PaymentMethod))
+	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), receiptDayNote(analysis, day))
 
 	keyboard := &tele.ReplyMarkup{}
 	btnCancel := keyboard.Data("❌ 取消", "receipt", "cancel")
@@ -310,6 +311,17 @@ func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.Rec
 		keyboard.Row(btnCancel),
 	)
 	return sb.String(), keyboard
+}
+
+// receiptDayNote says when the day shown is not the one printed on the receipt, so a misread day does not pass unnoticed.
+func receiptDayNote(analysis *domain.ReceiptAnalysis, day time.Time) string {
+	switch {
+	case analysis.Date.IsZero():
+		return "（讀不到收據日期，記成今天）"
+	case !analysis.Date.Equal(day):
+		return fmt.Sprintf("（收據上的 %s 不像這趟旅行的日期，記成今天）", analysis.Date.Format("2006/01/02"))
+	}
+	return ""
 }
 
 func (h *Handler) handlePhoto(c tele.Context) error {
@@ -364,6 +376,7 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		return c.Send("❌ 無法辨識收據，請使用 Mini App 手動新增")
 	}
 
+	day := expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID))
 	h.convManager.SetState(c.Sender().ID, &ConversationState{
 		Step:            ReceiptConfirm,
 		Trip:            current,
@@ -371,9 +384,10 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		ReceiptImage:    imageData,
 		ReceiptCategory: analysis.Category,
 		ReceiptMethod:   analysis.PaymentMethod,
+		ReceiptDay:      day,
 	})
 
-	msg, keyboard := h.renderReceiptMessage(current, analysis)
+	msg, keyboard := h.renderReceiptMessage(current, analysis, day)
 	return c.Send(msg, keyboard)
 }
 
@@ -759,7 +773,7 @@ func (h *Handler) handleReceiptCallback(c tele.Context, state *ConversationState
 		}
 		state.ReceiptAnalysis.PaymentMethod = nextMethod
 		_ = c.Respond(&tele.CallbackResponse{Text: "付款方式切換為: " + format.PaymentLabel(nextMethod)})
-		msg, keyboard := h.renderReceiptMessage(state.Trip, state.ReceiptAnalysis)
+		msg, keyboard := h.renderReceiptMessage(state.Trip, state.ReceiptAnalysis, state.ReceiptDay)
 		if originalMsg := c.Message(); originalMsg != nil {
 			_, err := c.Bot().Edit(originalMsg, msg, keyboard)
 			return err
@@ -799,11 +813,15 @@ func (h *Handler) fileReceipt(c tele.Context, state *ConversationState, split bo
 	}
 
 	analysis := state.ReceiptAnalysis
+	day := state.ReceiptDay
+	if day.IsZero() {
+		day = h.userService.Today(telegramUserID)
+	}
 	result, err := h.expenseService.CreateFromAnalysis(ctx, state.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
 		Image:      state.ReceiptImage,
 		PaidByID:   u.BackendUserID,
-		ShoppedAt:  h.userService.Today(telegramUserID),
+		ShoppedAt:  day,
 		SplitItems: split,
 	})
 	if err != nil {

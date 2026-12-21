@@ -205,6 +205,10 @@ function setupReceiptUpload(ctx: TelegramContext): void {
         selectTab("method-tabs", data.method);
       }
 
+      if (typeof data.shopped_at === "string" && data.shopped_at) {
+        setDate(data.shopped_at);
+      }
+
       validateName();
       validatePrice();
       haptic(ctx, "notification", "success");

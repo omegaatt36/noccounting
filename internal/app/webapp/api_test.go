@@ -469,10 +469,11 @@ func scanReceipt(t *testing.T, handler *Handler) analyzeReceiptResponse {
 
 func receiptHandler(t *testing.T, repo *stubAccountingRepo) *Handler {
 	t.Helper()
-	users := &fakeUserRepo{users: map[int64]*domain.User{
-		123456789: {ID: 1, TelegramID: 123456789, BackendUserID: "8", Nickname: "John"},
-	}}
-	analysis := &domain.ReceiptAnalysis{
+	return receiptHandlerFor(t, repo, matsuya())
+}
+
+func matsuya() *domain.ReceiptAnalysis {
+	return &domain.ReceiptAnalysis{
 		Summary:       "Matsuya",
 		Total:         650,
 		Currency:      domain.CurrencyJPY,
@@ -483,6 +484,13 @@ func receiptHandler(t *testing.T, repo *stubAccountingRepo) *Handler {
 			{Name: "生野菜", NameZH: "沙拉", Price: 200, Category: domain.CategoryFood},
 		},
 	}
+}
+
+func receiptHandlerFor(t *testing.T, repo *stubAccountingRepo, analysis *domain.ReceiptAnalysis) *Handler {
+	t.Helper()
+	users := &fakeUserRepo{users: map[int64]*domain.User{
+		123456789: {ID: 1, TelegramID: 123456789, BackendUserID: "8", Nickname: "John"},
+	}}
 	expSvc := expense.NewService(repo, stubRates{}, stubAnalyzer{result: analysis})
 	handler, err := NewHandler(user.NewService(users), expSvc, trip.NewService(twoTrips{}), "test-token", true)
 	if err != nil {
@@ -522,6 +530,34 @@ func TestHandleAnalyzeReceipt(t *testing.T) {
 	}
 	if _, _, found := handler.receipts.get(resp.ReceiptToken); found {
 		t.Error("the photo stayed in the stash after the expense was saved")
+	}
+}
+
+func TestHandleAnalyzeReceipt_GivesThePrintedDayWhenItCanBeRight(t *testing.T) {
+	today := time.Now().In(user.DefaultTimezone())
+	day := func(offset int) time.Time {
+		return time.Date(today.Year(), today.Month(), today.Day()+offset, 0, 0, 0, 0, time.UTC)
+	}
+	tests := []struct {
+		name    string
+		printed time.Time
+		want    string
+	}{
+		{name: "a recent day", printed: day(-3), want: day(-3).Format(time.DateOnly)},
+		{name: "a day after today", printed: day(2), want: ""},
+		{name: "no day", want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			analysis := matsuya()
+			analysis.Date = tt.printed
+
+			resp := scanReceipt(t, receiptHandlerFor(t, &stubAccountingRepo{}, analysis))
+
+			if resp.ShoppedAt != tt.want {
+				t.Errorf("shopped_at = %q, want %q", resp.ShoppedAt, tt.want)
+			}
+		})
 	}
 }
 

@@ -845,3 +845,32 @@ func TestGetExpense(t *testing.T) {
 		t.Errorf("GetExpense() of a missing id error = %v, want ErrExpenseNotFound", err)
 	}
 }
+
+func TestReceiptDay(t *testing.T) {
+	today := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	day := func(month time.Month, d int) time.Time { return time.Date(2026, month, d, 0, 0, 0, 0, time.UTC) }
+	dated := domain.Trip{StartDate: day(12, 15), EndDate: day(12, 25)}
+
+	tests := []struct {
+		name    string
+		printed time.Time
+		trip    domain.Trip
+		want    time.Time
+	}{
+		{name: "no day printed", trip: dated, want: today},
+		{name: "a day on the trip", printed: day(12, 18), trip: dated, want: day(12, 18)},
+		{name: "a day before the trip", printed: day(11, 18), trip: dated, want: today},
+		{name: "a day after today", printed: day(12, 23), trip: dated, want: today},
+		{name: "today itself", printed: today, trip: dated, want: today},
+		{name: "a recent day on an undated trip", printed: day(10, 1), want: day(10, 1)},
+		{name: "a misread year on an undated trip", printed: time.Date(2016, 12, 18, 0, 0, 0, 0, time.UTC), want: today},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ReceiptDay(&domain.ReceiptAnalysis{Date: tt.printed}, tt.trip, today)
+			if !got.Equal(tt.want) {
+				t.Errorf("ReceiptDay() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

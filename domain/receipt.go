@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 type ReceiptItem struct {
 	Name     string
 	NameZH   string // Traditional Chinese translation (empty if already Chinese)
@@ -14,6 +16,9 @@ type ReceiptAnalysis struct {
 	Total         uint64
 	Category      Category
 	PaymentMethod PaymentMethod
+	// Date is the purchase day printed on the receipt, at UTC midnight like an
+	// expense's day; zero when none could be read.
+	Date time.Time
 }
 
 // ItemsTotal is what the priced lines add up to. A line at zero or below, such
