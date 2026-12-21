@@ -4,6 +4,8 @@ import (
 	"sync"
 	"time"
 
+	tele "gopkg.in/telebot.v4"
+
 	"github.com/omegaatt36/noccounting/domain"
 )
 
@@ -14,6 +16,8 @@ const (
 	StepEditSelect
 	StepEditField
 	StepEditValue
+	// StepReceiptValue waits for a typed value for a receipt that is not filed yet.
+	StepReceiptValue
 )
 
 type ConversationState struct {
@@ -25,6 +29,11 @@ type ConversationState struct {
 
 	EditingExpense *domain.Expense
 	EditField      string
+
+	// ReceiptID names the pending receipt a typed value belongs to, and
+	// ReceiptCard the message that shows it, which is redrawn once the value is in.
+	ReceiptID   string
+	ReceiptCard *tele.Message
 }
 
 const defaultConversationTTL = 15 * time.Minute

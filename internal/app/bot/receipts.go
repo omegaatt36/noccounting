@@ -22,8 +22,11 @@ type PendingReceipt struct {
 	Analysis *domain.ReceiptAnalysis
 	Image    []byte
 	// Day is the day the receipt is filed under, chosen when it was read.
-	Day    time.Time
-	ReadAt time.Time
+	Day time.Time
+	// DayChosen is set once the sender typed the day, so the card stops
+	// explaining how the day was picked.
+	DayChosen bool
+	ReadAt    time.Time
 }
 
 // PendingReceipts keeps each read receipt under an id of its own, which its
