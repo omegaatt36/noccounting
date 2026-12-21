@@ -29,8 +29,8 @@ func TestConversationManager_ExpiresStateAfterTTL(t *testing.T) {
 
 func TestConversationManager_TakeHandsTheStateToOnlyOneCaller(t *testing.T) {
 	mgr := bot.NewConversationManager()
-	mgr.SetState(7, &bot.ConversationState{Step: bot.ReceiptConfirm, ReceiptAnalysis: &domain.ReceiptAnalysis{}})
-	isReceipt := func(s *bot.ConversationState) bool { return s.ReceiptAnalysis != nil }
+	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditValue, EditingExpense: &domain.Expense{}})
+	isEditing := func(s *bot.ConversationState) bool { return s.EditingExpense != nil }
 
 	var (
 		wg     sync.WaitGroup
@@ -41,7 +41,7 @@ func TestConversationManager_TakeHandsTheStateToOnlyOneCaller(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if mgr.Take(7, isReceipt) != nil {
+			if mgr.Take(7, isEditing) != nil {
 				mu.Lock()
 				winner++
 				mu.Unlock()
@@ -60,19 +60,19 @@ func TestConversationManager_TakeHandsTheStateToOnlyOneCaller(t *testing.T) {
 
 func TestConversationManager_TakeLeavesAnotherConversationAlone(t *testing.T) {
 	mgr := bot.NewConversationManager()
-	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditField})
+	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditSelect})
 
-	if got := mgr.Take(7, func(s *bot.ConversationState) bool { return s.ReceiptAnalysis != nil }); got != nil {
-		t.Fatalf("took %+v, want nothing from an edit conversation", got)
+	if got := mgr.Take(7, func(s *bot.ConversationState) bool { return s.EditingExpense != nil }); got != nil {
+		t.Fatalf("took %+v, want nothing from a conversation with no expense picked", got)
 	}
 	if mgr.GetState(7) == nil {
-		t.Error("a claim for a receipt removed the edit conversation")
+		t.Error("a claim that did not match removed the conversation")
 	}
 }
 
 func TestConversationManager_TakeIgnoresExpiredState(t *testing.T) {
 	mgr := bot.NewConversationManagerWithTTL(10 * time.Millisecond)
-	mgr.SetState(7, &bot.ConversationState{Step: bot.ReceiptConfirm})
+	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditValue})
 	time.Sleep(20 * time.Millisecond)
 
 	if got := mgr.Take(7, func(*bot.ConversationState) bool { return true }); got != nil {

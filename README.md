@@ -44,7 +44,7 @@ task run
 | `/rate` | Exchange rates |
 | `/edit` | Edit recent expenses |
 | `/tz` | Set timezone |
-| *photo* | Scan a receipt |
+| *photo* | Scan a receipt; photos sent together (up to 10) each get their own confirmation |
 
 Currencies are TWD and JPY, with rates from [FinMind](https://finmindtrade.com/). Categories and payment methods follow TREK's own sets.
 

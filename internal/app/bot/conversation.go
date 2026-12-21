@@ -14,7 +14,6 @@ const (
 	StepEditSelect
 	StepEditField
 	StepEditValue
-	ReceiptConfirm
 )
 
 type ConversationState struct {
@@ -26,13 +25,6 @@ type ConversationState struct {
 
 	EditingExpense *domain.Expense
 	EditField      string
-
-	ReceiptAnalysis *domain.ReceiptAnalysis
-	ReceiptImage    []byte
-	ReceiptCategory domain.Category
-	ReceiptMethod   domain.PaymentMethod
-	// ReceiptDay is the day the receipt is filed under, chosen when it was read.
-	ReceiptDay time.Time
 }
 
 const defaultConversationTTL = 15 * time.Minute
