@@ -95,6 +95,22 @@ func (s *Service) RecordTransfer(ctx context.Context, trip domain.Trip, fromID, 
 	return domain.Transfer{}, domain.ErrTransferNotOwed
 }
 
+func (s *Service) ReceiptImage(ctx context.Context, trip domain.Trip, id string) ([]byte, error) {
+	return s.repo.ReceiptImage(ctx, trip, id)
+}
+
+// AttachReceipt uploads a photo and adds it to an expense that already exists.
+func (s *Service) AttachReceipt(ctx context.Context, trip domain.Trip, id string, image []byte) error {
+	if len(image) == 0 {
+		return errors.New("there is no receipt image to attach")
+	}
+	fileID, err := s.UploadReceiptImage(ctx, trip, image)
+	if err != nil {
+		return err
+	}
+	return s.repo.AttachReceipt(ctx, trip, id, fileID)
+}
+
 func (s *Service) Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error) {
 	return s.repo.Members(ctx, trip)
 }

@@ -69,6 +69,21 @@ templ ExpenseForm() {
 				</span>
 			</span>
 		</div>
+		<div id="receipt-edit-row" class="hidden space-y-2 pb-1">
+			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
+			<div class="flex items-center justify-between">
+				<label
+					for="receipt-attach-input"
+					class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
+				>
+					<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
+</span>
+					<span>附上收據照片</span>
+				</label>
+				<input type="file" id="receipt-attach-input" accept="image/*" class="hidden"/>
+				<span id="receipt-attach-indicator" role="status" class="hidden text-xs text-primary font-medium animate-pulse">上傳中...</span>
+			</div>
+		</div>
 		<div class="grid grid-cols-5 gap-3">
 			<div class="col-span-3">
 				@label.Label(label.Props{For: "name"}) {

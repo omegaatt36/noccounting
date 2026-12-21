@@ -106,7 +106,7 @@ const RECEIPT_SHORT_EDGE = 1600;
 const RECEIPT_LONG_EDGE = 4096;
 const RECEIPT_QUALITY = 0.85;
 
-async function shrinkReceipt(file: File): Promise<Blob> {
+export async function shrinkReceipt(file: File): Promise<Blob> {
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     const scale = Math.min(

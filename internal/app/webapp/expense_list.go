@@ -30,6 +30,7 @@ type expenseEdit struct {
 	PaidBy       string   `json:"paid_by"`
 	Participants []string `json:"participants"`
 	ShoppedAt    string   `json:"shopped_at"`
+	HasReceipt   bool     `json:"has_receipt"`
 }
 
 var weekdays = [...]string{"日", "一", "二", "三", "四", "五", "六"}
@@ -164,6 +165,7 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 			PaidBy:       telegramIDs[exp.PaidByID],
 			Participants: exp.ParticipantIDs,
 			ShoppedAt:    exp.ShoppedAt.Format(time.DateOnly),
+			HasReceipt:   exp.ReceiptURL != "",
 		})
 		if err != nil {
 			slog.Error("Failed to encode an expense for editing", "error", err, "id", exp.ID)
@@ -171,11 +173,12 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 		}
 
 		day.Rows = append(day.Rows, components.ExpenseRow{
-			Emoji:  format.CategoryEmoji(exp.Category),
-			Name:   exp.Name,
-			Meta:   strings.Join(meta, " · "),
-			Amount: amount,
-			Edit:   string(edit),
+			Emoji:      format.CategoryEmoji(exp.Category),
+			Name:       exp.Name,
+			Meta:       strings.Join(meta, " · "),
+			Amount:     amount,
+			Edit:       string(edit),
+			HasReceipt: exp.ReceiptURL != "",
 		})
 	}
 	closeDay()

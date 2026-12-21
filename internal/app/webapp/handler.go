@@ -137,6 +137,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/expense", h.handleUpdateExpense)
 	mux.HandleFunc("DELETE /api/expense", h.handleDeleteExpense)
 	mux.HandleFunc("POST /api/receipt/analyze", h.handleAnalyzeReceipt)
+	mux.HandleFunc("GET /api/expense/receipt", h.handleReceiptImage)
+	mux.HandleFunc("POST /api/expense/receipt", h.handleAttachReceipt)
 	mux.HandleFunc("GET /health", h.handleHealth)
 	mux.HandleFunc("GET /ready", h.handleReady)
 	mux.HandleFunc("GET /partial/dashboard", h.handleDashboardContent)
