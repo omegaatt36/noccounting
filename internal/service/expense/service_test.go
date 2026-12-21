@@ -318,6 +318,88 @@ func TestCreateFromAnalysis_SplitMode_NoRemainderWhenItemsReachTheTotal(t *testi
 	}
 }
 
+func TestCreateFromAnalysis_RefusesWhatWouldRecordTheWrongAmount(t *testing.T) {
+	tests := []struct {
+		name     string
+		analysis *domain.ReceiptAnalysis
+		split    bool
+		want     error
+	}{
+		{
+			name:     "a receipt without a total",
+			analysis: &domain.ReceiptAnalysis{Summary: "x", Currency: domain.CurrencyTWD},
+			want:     domain.ErrReceiptWithoutTotal,
+		},
+		{
+			name: "a split whose lines add up to more than was paid",
+			analysis: &domain.ReceiptAnalysis{
+				Summary: "x", Total: 900, Currency: domain.CurrencyTWD,
+				Items: []domain.ReceiptItem{{Name: "a", Price: 600}, {Name: "b", Price: 400}},
+			},
+			split: true,
+			want:  domain.ErrReceiptItemsExceedTotal,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			uploaded := false
+			repo := &spyRepo{uploadFileFn: func(context.Context, string) (string, error) {
+				uploaded = true
+				return "77", nil
+			}}
+			svc := NewService(repo, nil, nil)
+
+			_, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(tt.analysis, []byte("jpeg"), "8", tt.split))
+
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if len(repo.createdExpenses) != 0 {
+				t.Errorf("created %d expenses, want none", len(repo.createdExpenses))
+			}
+			if uploaded {
+				t.Error("the image was uploaded, and would be left on the trip attached to nothing")
+			}
+		})
+	}
+}
+
+func TestCreateFromAnalysis_LinesOverTheTotalAreFiledWhole(t *testing.T) {
+	analysis := &domain.ReceiptAnalysis{
+		Summary: "藥妝店", Total: 900, Currency: domain.CurrencyJPY,
+		Items: []domain.ReceiptItem{{Name: "a", Price: 600}, {Name: "b", Price: 400}},
+	}
+	repo := &spyRepo{}
+	svc := NewService(repo, nil, nil)
+
+	if _, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(analysis, nil, "8", false)); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.createdExpenses) != 1 || repo.createdExpenses[0].Price != 900 {
+		t.Fatalf("created %+v, want one expense of the 900 that was paid", repo.createdExpenses)
+	}
+}
+
+func TestCreateFromAnalysis_SplitWithoutPricedLinesFilesTheWhole(t *testing.T) {
+	analysis := &domain.ReceiptAnalysis{
+		Summary: "x", Total: 500, Currency: domain.CurrencyTWD,
+		Items: []domain.ReceiptItem{{Name: "discount", Price: -10}},
+	}
+	repo := &spyRepo{}
+	svc := NewService(repo, nil, nil)
+
+	result, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(analysis, nil, "8", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.createdExpenses) != 1 || repo.createdExpenses[0].Price != 500 {
+		t.Fatalf("created %+v, want the receipt filed whole rather than nothing", repo.createdExpenses)
+	}
+	if len(result.Filed) != 1 {
+		t.Errorf("filed %d lines, want 1", len(result.Filed))
+	}
+}
+
 func TestCreateFromAnalysis_SplitMode_AllFailIsAnError(t *testing.T) {
 	analysis := &domain.ReceiptAnalysis{
 		Summary: "x", Total: 100, Currency: domain.CurrencyTWD,
@@ -729,7 +811,11 @@ func TestCreateFromAnalysis_StopsWhenRosterCannotBeRead(t *testing.T) {
 		want := errors.New("roster unavailable")
 		repo := &spyRepo{membersErr: want}
 		svc := NewService(repo, nil, nil)
-		_, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(&domain.ReceiptAnalysis{}, nil, "8", split))
+		analysis := &domain.ReceiptAnalysis{
+			Summary: "x", Total: 100, Currency: domain.CurrencyTWD,
+			Items: []domain.ReceiptItem{{Name: "a", Price: 100}},
+		}
+		_, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(analysis, nil, "8", split))
 		if !errors.Is(err, want) {
 			t.Fatalf("split=%v, error=%v, want roster error", split, err)
 		}

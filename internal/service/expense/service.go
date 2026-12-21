@@ -176,15 +176,13 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 	var result ReceiptResult
 	analysis := req.Analysis
 
-	defaultSplit := &domain.Expense{}
-	if err := s.defaultParticipants(ctx, trip, defaultSplit); err != nil {
-		return result, err
+	// Refused before the image is uploaded, which would otherwise be left on the
+	// trip attached to nothing.
+	if analysis.Total == 0 {
+		return result, domain.ErrReceiptWithoutTotal
 	}
-
-	receiptURL, err := s.UploadReceiptImage(ctx, trip, req.Image)
-	if err != nil {
-		slog.Warn("failed to upload the receipt image; filing without it", "error", err)
-		result.ReceiptMissing = true
+	if req.SplitItems && analysis.ItemsExceedTotal() {
+		return result, domain.ErrReceiptItemsExceedTotal
 	}
 
 	category := analysis.Category
@@ -200,7 +198,22 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 		method = domain.PaymentMethodCash
 	}
 
-	if !req.SplitItems {
+	lines := splitLines(analysis, category)
+	// With no priced line there is nothing to split into, so the receipt is filed whole.
+	split := req.SplitItems && len(lines) > 0
+
+	defaultSplit := &domain.Expense{}
+	if err := s.defaultParticipants(ctx, trip, defaultSplit); err != nil {
+		return result, err
+	}
+
+	receiptURL, err := s.UploadReceiptImage(ctx, trip, req.Image)
+	if err != nil {
+		slog.Warn("failed to upload the receipt image; filing without it", "error", err)
+		result.ReceiptMissing = true
+	}
+
+	if !split {
 		expense := &domain.Expense{
 			Name:           analysis.Summary,
 			Price:          analysis.Total,
@@ -221,7 +234,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 	}
 
 	var firstErr error
-	for _, item := range splitLines(analysis, category) {
+	for _, item := range lines {
 		itemCat := item.Category
 		if !itemCat.IsValid() {
 			itemCat = category

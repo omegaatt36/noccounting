@@ -246,14 +246,20 @@ func (r receiptResponse) toDomain() (*domain.ReceiptAnalysis, error) {
 		paymentMethod = domain.PaymentMethodCash
 	}
 
-	return &domain.ReceiptAnalysis{
+	analysis := &domain.ReceiptAnalysis{
 		Summary:       r.Summary,
 		Items:         items,
 		Currency:      currency,
 		Total:         amount(r.Total),
 		Category:      category,
 		PaymentMethod: paymentMethod,
-	}, nil
+	}
+	// A total the model left out is the sum of its lines, the closest reading of
+	// what was paid; one it did give is kept even when the lines disagree.
+	if analysis.Total == 0 {
+		analysis.Total = analysis.ItemsTotal()
+	}
+	return analysis, nil
 }
 
 func slug(raw string) string {

@@ -57,6 +57,39 @@ func TestOCRExtractsJSONAndPreservesSignedPrices(t *testing.T) {
 	}
 }
 
+func TestOCRTotalsTheLinesWhenTheTotalIsMissing(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    uint64
+	}{
+		{
+			name:    "a missing total is the sum of the priced lines",
+			content: `{"summary":"7-11","currency":"TWD","items":[{"name":"咖啡","price":55},{"name":"茶葉蛋","price":13},{"name":"折扣","price":-5}]}`,
+			want:    68,
+		},
+		{
+			name:    "a total that is given is kept even when the lines disagree",
+			content: `{"summary":"7-11","currency":"TWD","total":60,"items":[{"name":"咖啡","price":55},{"name":"茶葉蛋","price":13}]}`,
+			want:    60,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			analyzer := NewAnalyzer("https://example.test", "key", "model")
+			analyzer.httpClient.Transport = &spyTransport{content: tt.content}
+
+			analysis, err := analyzer.Analyze(context.Background(), []byte("not-an-image"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if analysis.Total != tt.want {
+				t.Errorf("Total = %d, want %d", analysis.Total, tt.want)
+			}
+		})
+	}
+}
+
 func TestOCRParseErrorWrapsSyntaxError(t *testing.T) {
 	transport := &spyTransport{content: "not json at all"}
 	analyzer := NewAnalyzer("https://example.test", "key", "model")

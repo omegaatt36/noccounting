@@ -101,8 +101,13 @@ func (h *Handler) currentTrip(c tele.Context) (domain.Trip, bool) {
 }
 
 func writeFailure(err error, generic string) string {
-	if errors.Is(err, domain.ErrNotOnTrip) {
+	switch {
+	case errors.Is(err, domain.ErrNotOnTrip):
 		return "❌ 付款人或分攤的人不在這趟旅行裡\n\n請先在 TREK 把對方加入旅行"
+	case errors.Is(err, domain.ErrReceiptWithoutTotal):
+		return "❌ 讀不到收據的合計，請用 Mini App 手動新增"
+	case errors.Is(err, domain.ErrReceiptItemsExceedTotal):
+		return "❌ 品項加總比合計多，拆開記會多記錢，請改用整筆記"
 	}
 	return generic
 }
@@ -283,12 +288,24 @@ func (h *Handler) renderReceiptMessage(current domain.Trip, analysis *domain.Rec
 	fmt.Fprintf(&sb, "💳 付款方式: %s\n", format.PaymentLabel(analysis.PaymentMethod))
 
 	keyboard := &tele.ReplyMarkup{}
-	btnSingle := keyboard.Data("📦 整筆記", "receipt", "single")
-	btnSplit := keyboard.Data("📋 拆開記", "receipt", "split")
-	btnToggleMethod := keyboard.Data("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "receipt", "toggle_method")
 	btnCancel := keyboard.Data("❌ 取消", "receipt", "cancel")
+	if analysis.Total == 0 {
+		sb.WriteString("\n⚠️ 讀不到合計，請用 Mini App 手動新增")
+		keyboard.Inline(keyboard.Row(btnCancel))
+		return sb.String(), keyboard
+	}
+
+	actions := []tele.Btn{keyboard.Data("📦 整筆記", "receipt", "single")}
+	switch {
+	case analysis.ItemsExceedTotal():
+		fmt.Fprintf(&sb, "\n⚠️ 品項加總 %s 比合計多，可能有折扣沒算進去，只能整筆記\n",
+			format.Money(analysis.Currency, decimal.NewFromUint64(analysis.ItemsTotal())))
+	case analysis.ItemsTotal() > 0:
+		actions = append(actions, keyboard.Data("📋 拆開記", "receipt", "split"))
+	}
+	btnToggleMethod := keyboard.Data("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "receipt", "toggle_method")
 	keyboard.Inline(
-		keyboard.Row(btnSingle, btnSplit),
+		keyboard.Row(actions...),
 		keyboard.Row(btnToggleMethod),
 		keyboard.Row(btnCancel),
 	)
