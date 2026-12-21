@@ -18,6 +18,7 @@ import (
 
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 const budgetPathSuffix = "/budget"
@@ -99,7 +100,8 @@ func (r *tripRepo) CreateExpense(ctx context.Context, e *domain.Expense) error {
 			Receipts   []budgetItemReceipt `json:"receipts"`
 		} `json:"item"`
 	}
-	if err := r.client.do(ctx, http.MethodPost, tripPath(r.tripID, budgetPathSuffix), body, &created); err != nil {
+	key := idempotency.Key(ctx)
+	if err := r.client.doIdempotent(ctx, http.MethodPost, tripPath(r.tripID, budgetPathSuffix), key, body, &created); err != nil {
 		return fmt.Errorf("creating the TREK budget item for %q: %w", e.Name, err)
 	}
 

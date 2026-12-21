@@ -134,7 +134,7 @@ func (c *Client) reauth(ctx context.Context, failedToken string) error {
 func (c *Client) login(ctx context.Context) error {
 	body := loginRequest{Email: c.email, Password: c.password, RememberMe: true}
 
-	respBody, status, err := c.raw(ctx, http.MethodPost, "/api/auth/login", body, "")
+	respBody, status, err := c.raw(ctx, http.MethodPost, "/api/auth/login", body, "", "")
 	if err != nil {
 		return fmt.Errorf("trek login failed: %w", err)
 	}
@@ -196,9 +196,41 @@ func parseTripDay(raw *string) time.Time {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	return c.doIdempotent(ctx, method, path, "", in, out)
+}
+
+// idempotencyHeader is what TREK's IdempotencyInterceptor reads: a write sent again
+// under a key it has answered with a 2xx gets that answer back instead of running
+// again, for its IDEMPOTENCY_TTL_SECONDS (30 days by default). Failures are not
+// stored, so a failed write may be retried under the same key.
+const (
+	idempotencyHeader    = "X-Idempotency-Key"
+	idempotencyKeyPrefix = "noccounting:"
+	maxIdempotencyKeyLen = 128
+)
+
+// doIdempotent is do with the write named by key; an empty key sends none.
+func (c *Client) doIdempotent(ctx context.Context, method, path, key string, in, out any) error {
+	header, err := idempotencyKeyHeader(key)
+	if err != nil {
+		return fmt.Errorf("trek %s %s: %w", method, path, err)
+	}
 	return c.call(ctx, method, path, func(token string) ([]byte, int, error) {
-		return c.raw(ctx, method, path, in, token)
+		return c.raw(ctx, method, path, in, token, header)
 	}, out)
+}
+
+// idempotencyKeyHeader prefixes the caller's key so it cannot collide with the
+// keys TREK's own web client sends for the same account.
+func idempotencyKeyHeader(key string) (string, error) {
+	if key == "" {
+		return "", nil
+	}
+	header := idempotencyKeyPrefix + key
+	if len(header) > maxIdempotencyKeyLen {
+		return "", fmt.Errorf("the idempotency key is %d bytes, over TREK's limit of %d", len(header), maxIdempotencyKeyLen)
+	}
+	return header, nil
 }
 
 func (c *Client) call(ctx context.Context, method, path string, send func(token string) ([]byte, int, error), out any) error {
@@ -232,7 +264,7 @@ func (c *Client) call(ctx context.Context, method, path string, send func(token 
 	}
 }
 
-func (c *Client) raw(ctx context.Context, method, path string, in any, token string) ([]byte, int, error) {
+func (c *Client) raw(ctx context.Context, method, path string, in any, token, idempotencyKey string) ([]byte, int, error) {
 	var reqBody io.Reader
 	if in != nil {
 		payload, err := json.Marshal(in)
@@ -251,6 +283,9 @@ func (c *Client) raw(ctx context.Context, method, path string, in any, token str
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if idempotencyKey != "" {
+		req.Header.Set(idempotencyHeader, idempotencyKey)
 	}
 
 	resp, err := c.httpClient.Do(req)

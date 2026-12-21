@@ -18,6 +18,7 @@ import (
 	"github.com/omegaatt36/noccounting/internal/app/format"
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components"
 	"github.com/omegaatt36/noccounting/internal/service/trip"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 type resultData struct {
@@ -241,6 +242,9 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	// submissions forgets a request id when the process restarts; TREK keeps the
+	// key, so a form re-sent after a restart still files nothing twice.
+	ctx = idempotency.WithKey(ctx, requestID)
 
 	expense := &domain.Expense{
 		Name:           fields.name,

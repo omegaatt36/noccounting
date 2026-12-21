@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -604,6 +605,22 @@ func TestHandleCreateExpense_SameRequestIDFilesOnce(t *testing.T) {
 	post(t, handler.handleCreateExpense, "/api/expense", expenseForm(map[string]string{"request_id": "req-2"}))
 	if len(repo.created) != 2 {
 		t.Errorf("created %d expenses, want a new request id to file", len(repo.created))
+	}
+}
+
+func TestHandleCreateExpense_NamesTheWriteByItsRequestID(t *testing.T) {
+	repo := &stubAccountingRepo{}
+	form := expenseForm(map[string]string{"request_id": "req-1"})
+
+	// Two handlers stand for the process before and after a restart: the second
+	// has no memory of the first answer, so only TREK can tell the form is a repeat.
+	before, _ := devHandler(t, repo, twoTrips{})
+	post(t, before.handleCreateExpense, "/api/expense", form)
+	after, _ := devHandler(t, repo, twoTrips{})
+	post(t, after.handleCreateExpense, "/api/expense", form)
+
+	if want := []string{"req-1", "req-1"}; !slices.Equal(repo.createKeys, want) {
+		t.Errorf("idempotency keys = %q, want %q", repo.createKeys, want)
 	}
 }
 

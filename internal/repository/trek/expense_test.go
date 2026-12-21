@@ -23,6 +23,7 @@ import (
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/repository/trek"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 const (
@@ -47,10 +48,11 @@ const (
 )
 
 type createCall struct {
-	method string
-	path   string
-	query  string
-	body   string
+	method         string
+	path           string
+	query          string
+	body           string
+	idempotencyKey string
 }
 
 type createStub struct {
@@ -114,7 +116,10 @@ func (s *createStub) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.calls = append(s.calls, createCall{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: string(payload)})
+	s.calls = append(s.calls, createCall{
+		method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, body: string(payload),
+		idempotencyKey: r.Header.Get("X-Idempotency-Key"),
+	})
 
 	switch {
 	case r.URL.Path == "/api/auth/login":
@@ -492,6 +497,48 @@ func TestCreateExpense_WritesOneBudgetItem(t *testing.T) {
 	if expense.ID != strconv.Itoa(createItemID) {
 		t.Errorf("expense.ID = %q, want %q — the created item's id is the only handle on the row", expense.ID, strconv.Itoa(createItemID))
 	}
+}
+
+func TestCreateExpense_IdempotencyKey(t *testing.T) {
+	t.Run("names the write with the key its context carries", func(t *testing.T) {
+		stub := newCreateStub(t)
+		repo := stub.repo(t, domain.CurrencyTWD, nil)
+		ctx := idempotency.WithKey(context.Background(), "form-7")
+
+		if err := repo.CreateExpense(ctx, ramen()); err != nil {
+			t.Fatalf("CreateExpense() error = %v", err)
+		}
+
+		if got := oneCreate(t, stub).idempotencyKey; got != "noccounting:form-7" {
+			t.Errorf("X-Idempotency-Key = %q, want %q", got, "noccounting:form-7")
+		}
+	})
+
+	t.Run("sends none for a write without a key", func(t *testing.T) {
+		stub := newCreateStub(t)
+		repo := stub.repo(t, domain.CurrencyTWD, nil)
+
+		if err := repo.CreateExpense(context.Background(), ramen()); err != nil {
+			t.Fatalf("CreateExpense() error = %v", err)
+		}
+
+		if got := oneCreate(t, stub).idempotencyKey; got != "" {
+			t.Errorf("X-Idempotency-Key = %q, want none", got)
+		}
+	})
+
+	t.Run("refuses a key TREK would reject, before sending anything", func(t *testing.T) {
+		stub := newCreateStub(t)
+		repo := stub.repo(t, domain.CurrencyTWD, nil)
+		ctx := idempotency.WithKey(context.Background(), strings.Repeat("k", 128))
+
+		if err := repo.CreateExpense(ctx, ramen()); err == nil {
+			t.Fatal("CreateExpense() error = nil, want an error for an over-long key")
+		}
+		if got := stub.creates(); len(got) != 0 {
+			t.Errorf("sent %d creates, want none", len(got))
+		}
+	})
 }
 
 func TestCreateExpense_OmitsThePayersKeyWhenThereIsNoPayer(t *testing.T) {

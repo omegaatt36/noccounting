@@ -13,6 +13,7 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 	"github.com/omegaatt36/noccounting/internal/service/trip"
 	"github.com/omegaatt36/noccounting/internal/service/user"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 type stubAccountingRepo struct {
@@ -21,6 +22,7 @@ type stubAccountingRepo struct {
 	expenses   []domain.Expense
 	members    []domain.Member
 	created    []*domain.Expense
+	createKeys []string
 	updated    []*domain.Expense
 	updateErr  error
 	deleted    []string
@@ -30,7 +32,8 @@ type stubAccountingRepo struct {
 	uploadErr  error
 }
 
-func (m *stubAccountingRepo) CreateExpense(_ context.Context, selected domain.Trip, expense *domain.Expense) error {
+func (m *stubAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
+	m.createKeys = append(m.createKeys, idempotency.Key(ctx))
 	if m.createErr == nil {
 		m.trips = append(m.trips, selected)
 		m.created = append(m.created, expense)
