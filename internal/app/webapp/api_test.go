@@ -851,15 +851,15 @@ func TestHandleCreateExpense_SplitFilesEachScannedLine(t *testing.T) {
 	for _, e := range repo.created {
 		got = append(got, fmt.Sprintf("%s %d %s %v", e.Name, e.Price, e.Category, e.ParticipantIDs))
 	}
-	want := []string{"飯糰 120 food [8]", "雜誌 150 shopping [8]", "稅金／服務費等 30 food [8]"}
+	want := []string{"飯糰 133 food [8]", "雜誌 167 shopping [8]"}
 	if !slices.Equal(got, want) {
 		t.Errorf("filed %q, want %q", got, want)
 	}
-	if keys := []string{"req-9-1", "req-9-2", "req-9-3"}; !slices.Equal(repo.createKeys, keys) {
+	if keys := []string{"req-9-1", "req-9-2"}; !slices.Equal(repo.createKeys, keys) {
 		t.Errorf("idempotency keys = %q, want one per line %q", repo.createKeys, keys)
 	}
-	if !strings.Contains(body, "記成 3 筆") {
-		t.Errorf("answer does not say how many lines were filed:\n%s", body)
+	if !strings.Contains(body, "記成 2 筆，稅金等 NT$30 已攤進各項") {
+		t.Errorf("answer does not say how many lines were filed and what was spread:\n%s", body)
 	}
 }
 

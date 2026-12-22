@@ -3,6 +3,8 @@ package expense
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -280,10 +282,44 @@ func receipt(analysis *domain.ReceiptAnalysis, image []byte, paidBy string, spli
 	return ReceiptRequest{Analysis: analysis, Image: image, PaidByID: paidBy, ShoppedAt: receiptDay, SplitItems: split}
 }
 
-func TestCreateFromAnalysis_SplitMode_FilesTheRemainderAsALine(t *testing.T) {
+func TestCreateFromAnalysis_SplitMode_SpreadsTaxOverTheItems(t *testing.T) {
+	// A Japanese receipt that adds 10% tax after its lines.
 	analysis := &domain.ReceiptAnalysis{
 		Summary:  "居酒屋",
 		Total:    1100,
+		Currency: domain.CurrencyJPY,
+		Category: domain.CategoryFood,
+		Items: []domain.ReceiptItem{
+			{Name: "唐揚げ", Price: 600, Category: domain.CategoryFood},
+			{Name: "お土産", Price: 400, Category: domain.CategoryShopping},
+		},
+	}
+	repo := &spyRepo{}
+	svc := NewService(repo, nil, nil)
+
+	result, err := svc.CreateFromAnalysis(context.Background(), testTrip, receipt(analysis, nil, "8", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got []string
+	for _, e := range repo.createdExpenses {
+		got = append(got, fmt.Sprintf("%s %d %s", e.Name, e.Price, e.Category))
+	}
+	want := []string{"唐揚げ 660 food", "お土産 440 shopping"}
+	if !slices.Equal(got, want) {
+		t.Errorf("filed %q, want the tax spread over the items %q", got, want)
+	}
+	if result.Spread != 100 {
+		t.Errorf("Spread = %d, want 100", result.Spread)
+	}
+}
+
+func TestCreateFromAnalysis_SplitMode_FilesALargeGapAsALine(t *testing.T) {
+	// Half again the items is no tax: more likely lines the model missed.
+	analysis := &domain.ReceiptAnalysis{
+		Summary:  "居酒屋",
+		Total:    1500,
 		Currency: domain.CurrencyJPY,
 		Category: domain.CategoryFood,
 		Items: []domain.ReceiptItem{
@@ -302,20 +338,62 @@ func TestCreateFromAnalysis_SplitMode_FilesTheRemainderAsALine(t *testing.T) {
 	if len(repo.createdExpenses) != 3 {
 		t.Fatalf("created %d expenses, want the 2 items and the remainder", len(repo.createdExpenses))
 	}
-	var sum uint64
-	for _, e := range repo.createdExpenses {
-		sum += e.Price
-	}
-	if sum != analysis.Total {
-		t.Errorf("lines add up to %d, want the receipt's total %d", sum, analysis.Total)
-	}
 	last := repo.createdExpenses[2]
-	if last.Name != RemainderName || last.Price != 100 || last.Category != domain.CategoryFood {
-		t.Errorf("remainder = %+v, want %d of %s in the receipt's category", last, 100, RemainderName)
+	if last.Name != RemainderName || last.Price != 500 || last.Category != domain.CategoryFood {
+		t.Errorf("remainder = %+v, want %d of %s in the receipt's category", last, 500, RemainderName)
+	}
+	if repo.createdExpenses[0].Price != 600 || result.Spread != 0 {
+		t.Errorf("first line %d, Spread %d, want the items as read and nothing spread", repo.createdExpenses[0].Price, result.Spread)
 	}
 	if len(result.Filed) != 3 {
 		t.Errorf("filed %d lines, want the remainder reported too", len(result.Filed))
 	}
+}
+
+func TestSplitLines_SpreadAddsUpToTheTotal(t *testing.T) {
+	tests := []struct {
+		name   string
+		prices []int64
+		total  uint64
+		want   []int64
+	}{
+		{name: "even shares", prices: []int64{500, 500}, total: 1100, want: []int64{550, 550}},
+		{name: "left-over units go to the largest fractions", prices: []int64{120, 150}, total: 300, want: []int64{133, 167}},
+		{name: "a tie goes to the earlier line", prices: []int64{100, 100, 100}, total: 302, want: []int64{101, 101, 100}},
+		{name: "exactly the limit is spread", prices: []int64{1000}, total: 1200, want: []int64{1200}},
+		{name: "8% tax on three lines", prices: []int64{198, 298, 498}, total: 1073, want: []int64{214, 322, 537}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			analysis := &domain.ReceiptAnalysis{Total: tt.total}
+			for _, price := range tt.prices {
+				analysis.Items = append(analysis.Items, domain.ReceiptItem{Name: "x", Price: price})
+			}
+
+			lines, spread := splitLines(analysis, domain.CategoryFood)
+
+			var got []int64
+			var sum int64
+			for _, line := range lines {
+				got = append(got, line.Price)
+				sum += line.Price
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("lines = %v, want %v", got, tt.want)
+			}
+			if uint64(sum) != tt.total || spread != int64(tt.total)-sumOf(tt.prices) {
+				t.Errorf("lines add up to %d with %d spread, want %d", sum, spread, tt.total)
+			}
+		})
+	}
+}
+
+func sumOf(prices []int64) int64 {
+	var sum int64
+	for _, price := range prices {
+		sum += price
+	}
+	return sum
 }
 
 func TestCreateFromAnalysis_SplitMode_NoRemainderWhenItemsReachTheTotal(t *testing.T) {
