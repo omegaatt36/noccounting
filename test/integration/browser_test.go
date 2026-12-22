@@ -483,6 +483,47 @@ func TestBrowserReceiptScanAndSave(t *testing.T) {
 	app.requireNoProblems()
 }
 
+// Telegram for Android's file picker offers only the gallery, so the Mini App
+// runs the camera itself there.
+func TestBrowserAndroidCameraScansAReceipt(t *testing.T) {
+	analyzer := browserReceiptAnalyzer{
+		analysis: &domain.ReceiptAnalysis{Summary: "LAWSON 超商", Total: 860, Currency: domain.CurrencyJPY},
+	}
+	app := newBrowserApp(t, appOptions{telegram: true, platform: "android", analyzer: analyzer})
+	app.open()
+	app.waitReady()
+
+	require.True(t, app.flag(app.visible("#receipt-camera-btn")))
+	assert.Equal(t, "從相簿選", app.text(`document.querySelector('label[for="receipt-file-input"] [data-gallery-label]').textContent`))
+
+	app.click("#receipt-camera-btn")
+	app.waitFor("the running camera", `!document.getElementById("camera-shutter").disabled`)
+	assert.False(t, app.flag(`window.__tg.mainButton.isVisible`), "the MainButton cannot file the form from under the camera")
+	app.click("#camera-cancel")
+	assert.False(t, app.flag(app.visible("#camera-sheet")))
+	assert.True(t, app.flag(`window.__tg.mainButton.isVisible`))
+	assert.True(t, app.flag(`document.getElementById("camera-video").srcObject === null`), "the camera is let go")
+
+	app.click("#receipt-camera-btn")
+	app.waitFor("the running camera", `!document.getElementById("camera-shutter").disabled`)
+	app.click("#camera-shutter")
+	app.waitFor("the scanned summary", `document.getElementById("name").value === "LAWSON 超商"`)
+	assert.False(t, app.flag(app.visible("#camera-sheet")))
+	assert.NotEmpty(t, app.text(`document.getElementById("receipt-token").value`), "the picture is scanned like a chosen one")
+
+	app.requireNoProblems()
+}
+
+func TestBrowserOtherClientsKeepTheFilePicker(t *testing.T) {
+	app := newBrowserApp(t, appOptions{telegram: true, platform: "ios"})
+	app.open()
+	app.waitReady()
+
+	assert.False(t, app.flag(app.visible("#receipt-camera-btn")))
+	assert.Equal(t, "拍照 / 上傳收據辨識", app.text(`document.querySelector('label[for="receipt-file-input"] [data-gallery-label]').textContent`))
+	app.requireNoProblems()
+}
+
 func TestBrowserForeignCurrencyAndNumpadMath(t *testing.T) {
 	app := newBrowserApp(t, appOptions{})
 	app.open()

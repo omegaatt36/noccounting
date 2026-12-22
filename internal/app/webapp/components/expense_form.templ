@@ -52,14 +52,17 @@ templ ExpenseForm() {
 			<span id="form-title">新增消費</span>
 		</h1>
 		<div id="receipt-row" class="flex items-center justify-between pb-1">
-			<label
-				for="receipt-file-input"
-				class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
-			>
-				<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
+			<div class="flex flex-wrap items-center gap-2">
+				@cameraButton("receipt-camera-btn", "拍照辨識")
+				<label
+					for="receipt-file-input"
+					class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
+				>
+					<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
 </span>
-				<span>拍照 / 上傳收據辨識</span>
-			</label>
+					<span data-gallery-label="從相簿選">拍照 / 上傳收據辨識</span>
+				</label>
+			</div>
 			<input type="file" id="receipt-file-input" accept="image/*" class="hidden"/>
 			<span id="receipt-scanning-indicator" role="status" class="hidden text-xs text-primary font-medium animate-pulse">
 				<span class="inline-flex items-center gap-1.5">
@@ -88,14 +91,17 @@ templ ExpenseForm() {
 			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
 			<p id="receipt-preview-note" class="hidden text-xs text-muted-foreground">這張收據照片的格式無法在這裡預覽，可以到 TREK 查看</p>
 			<div class="flex items-center justify-between">
-				<label
-					for="receipt-attach-input"
-					class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
-				>
-					<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
+				<div class="flex flex-wrap items-center gap-2">
+					@cameraButton("receipt-attach-camera-btn", "拍照附上")
+					<label
+						for="receipt-attach-input"
+						class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
+					>
+						<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
 </span>
-					<span>附上收據照片</span>
-				</label>
+						<span data-gallery-label="從相簿選">附上收據照片</span>
+					</label>
+				</div>
 				<input type="file" id="receipt-attach-input" accept="image/*" class="hidden"/>
 				<span id="receipt-attach-indicator" role="status" class="hidden text-xs text-primary font-medium animate-pulse">上傳中...</span>
 			</div>
@@ -350,7 +356,45 @@ templ ExpenseForm() {
 				>確認</button>
 			</div>
 		</div>
+		@cameraSheet()
 	</form>
+}
+
+// cameraButton stays hidden unless camera.ts finds a client whose file picker cannot reach the camera.
+templ cameraButton(id string, text string) {
+	<button
+		type="button"
+		id={ id }
+		data-camera-button
+		class="hidden cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-primary text-primary-foreground transition-all shadow-sm active:scale-95"
+	>
+		<span aria-hidden="true" class="inline-flex">
+			@icon.Camera(icon.Props{Size: 14})
+		</span>
+		<span>{ text }</span>
+	</button>
+}
+
+templ cameraSheet() {
+	<div
+		id="camera-sheet"
+		role="dialog"
+		aria-modal="true"
+		aria-label="拍收據"
+		class="hidden fixed inset-0 z-[60] flex-col bg-black text-white"
+	>
+		<video id="camera-video" autoplay playsinline muted class="min-h-0 w-full flex-1 object-contain"></video>
+		<div class="grid grid-cols-3 items-center p-4 pb-8">
+			<button type="button" id="camera-cancel" class="justify-self-start px-3 py-2 text-sm">取消</button>
+			<button
+				type="button"
+				id="camera-shutter"
+				aria-label="拍照"
+				disabled
+				class="size-16 justify-self-center rounded-full border-4 border-white bg-white/80 active:scale-95 disabled:opacity-40"
+			></button>
+		</div>
+	</div>
 }
 
 templ numpadKey(digit string) {

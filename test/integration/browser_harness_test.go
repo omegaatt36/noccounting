@@ -45,6 +45,8 @@ type appOptions struct {
 	telegram bool
 	// scheme is the Telegram colorScheme, "dark" when empty.
 	scheme string
+	// platform is Telegram's name for the client, such as "android".
+	platform string
 	// userID is who Telegram says is opening the app, 12345 (Alice) when zero.
 	userID       int64
 	badSignature bool
@@ -133,11 +135,15 @@ func newBrowserApp(t *testing.T, opts appOptions) *browserApp {
 		if opts.badSignature {
 			initData = strings.Replace(initData, "hash=", "hash=0", 1)
 		}
-		app.sdk = telegramSDK(initData, opts.userID, scheme)
+		app.sdk = telegramSDK(initData, opts.userID, scheme, opts.platform)
 	}
 
 	allocOpts := append([]chromedp.ExecAllocatorOption{}, chromedp.DefaultExecAllocatorOptions[:]...)
-	allocOpts = append(allocOpts, chromedp.ExecPath(chrome))
+	allocOpts = append(allocOpts, chromedp.ExecPath(chrome),
+		// A generated picture stands in for the camera, and is allowed without asking.
+		chromedp.Flag("use-fake-device-for-media-stream", true),
+		chromedp.Flag("use-fake-ui-for-media-stream", true),
+	)
 	if os.Getenv("CI") != "" {
 		allocOpts = append(allocOpts, chromedp.NoSandbox)
 	}
@@ -203,7 +209,7 @@ func signedInitData(token string, userID int64) string {
 
 // telegramSDK is a stand-in for telegram.org/js/telegram-web-app.js that
 // records what the app asks of Telegram on window.__tg, where the tests read it.
-func telegramSDK(initData string, userID int64, scheme string) string {
+func telegramSDK(initData string, userID int64, scheme, platform string) string {
 	quote := func(s string) string {
 		encoded, _ := json.Marshal(s)
 		return string(encoded)
@@ -242,6 +248,7 @@ func telegramSDK(initData string, userID int64, scheme string) string {
     initData: %s,
     initDataUnsafe: { user: { id: %d, first_name: "Tester" } },
     colorScheme: %s,
+    platform: %s,
     ready() {}, expand() {}, disableVerticalSwipes() {}, enableClosingConfirmation() {},
     setHeaderColor(color) { window.__tg.header = color; },
     setBackgroundColor(color) { window.__tg.background = color; },
@@ -253,7 +260,7 @@ func telegramSDK(initData string, userID int64, scheme string) string {
     },
     MainButton: button, BackButton: back,
   } };
-})();`, quote(initData), userID, quote(scheme))
+})();`, quote(initData), userID, quote(scheme), quote(platform))
 }
 
 // watchBrowserEvent subscribes before returning, so setup and navigation cannot
