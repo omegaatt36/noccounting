@@ -970,3 +970,98 @@ func TestReceiptDay(t *testing.T) {
 		})
 	}
 }
+
+func TestAssignedLines_SpreadsAddedTaxAndKeepsWhoEachLineIsFor(t *testing.T) {
+	items := []domain.ReceiptItem{
+		{Name: "化粧水", Price: 1000, ParticipantIDs: []string{"3"}},
+		{Name: "目薬", Price: 500, ParticipantIDs: []string{"8"}},
+		{Name: "マスク", Price: 300},
+	}
+
+	lines, spread, err := AssignedLines(items, 1980)
+	if err != nil {
+		t.Fatalf("AssignedLines() error = %v", err)
+	}
+	if spread != 180 {
+		t.Errorf("spread = %d, want 180", spread)
+	}
+	if got := []int64{lines[0].Price, lines[1].Price, lines[2].Price}; !slices.Equal(got, []int64{1100, 550, 330}) {
+		t.Errorf("prices = %v, want each line with its 10%%", got)
+	}
+	if !slices.Equal(lines[0].ParticipantIDs, []string{"3"}) || !slices.Equal(lines[1].ParticipantIDs, []string{"8"}) || lines[2].ParticipantIDs != nil {
+		t.Errorf("people = %v / %v / %v, want each line's own", lines[0].ParticipantIDs, lines[1].ParticipantIDs, lines[2].ParticipantIDs)
+	}
+}
+
+func TestAssignedLines_TakesADiscountOnTheWholeReceiptOffInProportion(t *testing.T) {
+	// A tax-free drugstore receipt: lines at the shelf price, the total without tax.
+	items := []domain.ReceiptItem{
+		{Name: "A", Price: 1100, ParticipantIDs: []string{"3"}},
+		{Name: "B", Price: 2200, ParticipantIDs: []string{"8"}},
+		{Name: "C", Price: 333},
+	}
+
+	lines, spread, err := AssignedLines(items, 3303)
+	if err != nil {
+		t.Fatalf("AssignedLines() error = %v", err)
+	}
+	if spread != -330 {
+		t.Errorf("spread = %d, want -330", spread)
+	}
+	var sum int64
+	for _, line := range lines {
+		sum += line.Price
+	}
+	if sum != 3303 {
+		t.Errorf("lines add up to %d, want the total 3303", sum)
+	}
+	if lines[0].Price != 1000 || lines[1].Price != 2000 {
+		t.Errorf("prices = %d, %d, want each less its share of the discount", lines[0].Price, lines[1].Price)
+	}
+}
+
+func TestAssignedLines_ALargeShortfallGetsASharedLine(t *testing.T) {
+	items := []domain.ReceiptItem{{Name: "A", Price: 500, ParticipantIDs: []string{"3"}, Category: domain.CategoryShopping}, {Name: "B", Price: 500}}
+
+	lines, spread, err := AssignedLines(items, 2000)
+	if err != nil {
+		t.Fatalf("AssignedLines() error = %v", err)
+	}
+	if spread != 0 || len(lines) != 3 {
+		t.Fatalf("lines = %v, spread = %d, want a third line and nothing spread", lines, spread)
+	}
+	if last := lines[2]; last.Name != RemainderName || last.Price != 1000 || last.ParticipantIDs != nil || last.Category != domain.CategoryShopping {
+		t.Errorf("remainder = %+v, want %s of 1000 for everyone", last, RemainderName)
+	}
+}
+
+func TestAssignedLines_LinesFarOverTheTotalAreRefused(t *testing.T) {
+	items := []domain.ReceiptItem{{Name: "A", Price: 1000}, {Name: "B", Price: 1000}}
+
+	if _, _, err := AssignedLines(items, 1500); !errors.Is(err, domain.ErrReceiptItemsExceedTotal) {
+		t.Errorf("AssignedLines() error = %v, want ErrReceiptItemsExceedTotal", err)
+	}
+}
+
+func TestAssignedLines_SkipsLinesWithoutAPriceAndDoesNotTouchTheInput(t *testing.T) {
+	items := []domain.ReceiptItem{
+		{Name: "A", Price: 1000, ParticipantIDs: []string{"3"}},
+		{Name: "セット値引き", Price: -100},
+		{Name: "B", Price: 1000},
+	}
+
+	lines, _, err := AssignedLines(items, 1900)
+	if err != nil {
+		t.Fatalf("AssignedLines() error = %v", err)
+	}
+	if len(lines) != 2 || lines[0].Price+lines[1].Price != 1900 {
+		t.Errorf("lines = %+v, want the two priced lines making up 1900", lines)
+	}
+	lines[0].ParticipantIDs[0] = "changed"
+	if items[0].Price != 1000 || items[0].ParticipantIDs[0] != "3" {
+		t.Errorf("the scanned lines were changed: %+v", items[0])
+	}
+	if _, _, err := AssignedLines([]domain.ReceiptItem{{Name: "x", Price: 0}}, 100); !errors.Is(err, domain.ErrReceiptWithoutItems) {
+		t.Errorf("no priced line: error = %v, want ErrReceiptWithoutItems", err)
+	}
+}

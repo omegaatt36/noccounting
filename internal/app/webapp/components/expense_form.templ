@@ -74,6 +74,16 @@ templ ExpenseForm() {
 			<span id="split-label">拆開記</span>
 		</label>
 		<p id="split-note" role="status" class="hidden pb-1 text-xs text-muted-foreground"></p>
+		<label id="assign-row" class="hidden flex items-center gap-2 pb-1 text-sm text-foreground">
+			<input type="checkbox" id="assign-toggle" name="assign" value="1" class="size-4 accent-primary"/>
+			<span>逐項分攤：每一項指定給誰</span>
+		</label>
+		<div id="assign-panel" class="hidden space-y-2 pb-1">
+			<p class="text-xs text-muted-foreground">記成一筆，由選的付款人付。標「共同」的項目由下面勾選的分攤的人平分。</p>
+			<div id="assign-bulk" class="flex flex-wrap items-center gap-1"></div>
+			<ul id="assign-lines" aria-label="收據品項" class="space-y-1.5"></ul>
+			<p id="assign-totals" role="status" class="text-xs text-muted-foreground"></p>
+		</div>
 		<div id="receipt-edit-row" class="hidden space-y-2 pb-1">
 			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
 			<p id="receipt-preview-note" class="hidden text-xs text-muted-foreground">這張收據照片的格式無法在這裡預覽，可以到 TREK 查看</p>

@@ -7,6 +7,9 @@ type ReceiptItem struct {
 	NameZH   string // Traditional Chinese translation (empty if already Chinese)
 	Price    int64
 	Category Category
+	// ParticipantIDs are who this line is for, on an expense split line by line
+	// (A's lotion, B's eye drops). Nil means everyone the expense is shared by.
+	ParticipantIDs []string
 }
 
 type ReceiptAnalysis struct {

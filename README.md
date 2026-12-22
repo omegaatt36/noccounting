@@ -2,7 +2,7 @@
 
 A travel expense tracker for Telegram, backed by your own self-hosted [TREK](https://github.com/mauriceboe/TREK) instance.
 
-Log expenses from a Mini App, scan receipts with an LLM (filed whole, or one expense per line with the tax spread over them), and see who owes whom. Every expense lives in a TREK trip, so there is no second database.
+Log expenses from a Mini App, scan receipts with an LLM (filed whole, one expense per line with the tax spread over them, or, in the Mini App, one expense split line by line between people: A's lotion, B's eye drops, the bag shared), and see who owes whom. Every expense lives in a TREK trip, so there is no second database.
 
 ## Install
 
@@ -32,6 +32,7 @@ task run
 
 - Add the bot's TREK service account to a trip, then send `/trip` to pick it.
 - Open the Mini App to log expenses, or send a receipt photo to the bot. Its tabs are 記帳 (log), 明細 (search, filter, edit or delete, and see or add a receipt photo), 統計 (spending by category, method, day and payer) and 結算 (who owes whom, with 記下已轉帳 to record a suggested transfer as paid in TREK).
+- A scanned receipt in the Mini App can be filed with 逐項分攤: give each line to one person or leave it 共同, or give them all to one person in a tap. It is filed as one expense paid by the payer, with tax or a discount on the whole receipt spread over the lines, and TREK shows it as a 收據 split with each person's amount worked out as TREK does. Edit such an expense in TREK.
 - Send `/summary` to see who owes whom in the chat.
 
 ## Commands

@@ -18,6 +18,7 @@ import {
   setDate,
   setMoreCategoriesExpanded,
 } from "./fields.js";
+import { resetAssign, setupAssign } from "./assign.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -216,6 +217,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
             : "";
       }
       refreshSplitOffer();
+      resetAssign();
 
       if (data.currency) {
         selectTab("currency-tabs", data.currency);
@@ -249,6 +251,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
 
 export function setupEventListeners(ctx: TelegramContext): void {
   setupReceiptUpload(ctx);
+  setupAssign();
   setupChoiceGroups();
 
   const todayBtn = document.getElementById("date-today-btn");

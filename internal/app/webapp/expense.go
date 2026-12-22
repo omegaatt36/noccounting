@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ type expenseFields struct {
 	receiptItems []domain.ReceiptItem
 	// split files a scanned receipt as one expense per line, as the bot's 拆開記 does.
 	split bool
+	// assign files a scanned receipt as one expense split line by line, each
+	// line for the people the form gave it (逐項分攤).
+	assign bool
 }
 
 type receiptItemWire struct {
@@ -55,6 +59,9 @@ type receiptItemWire struct {
 	NameZH   string          `json:"name_zh,omitempty"`
 	Price    int64           `json:"price"`
 	Category domain.Category `json:"category,omitempty"`
+	// Participants are who the line is for under 逐項分攤; absent is everyone
+	// the expense is shared by.
+	Participants []string `json:"participants,omitempty"`
 }
 
 func parseExpenseFields(r *http.Request, base domain.Currency) (expenseFields, error) {
@@ -110,17 +117,22 @@ func parseExpenseFields(r *http.Request, base domain.Currency) (expenseFields, e
 
 	fields.participants = participantsOf(r)
 	fields.split = r.PostFormValue("split") == "1"
+	fields.assign = !fields.split && r.PostFormValue("assign") == "1"
 	fields.receiptToken = strings.TrimSpace(r.PostFormValue("receipt_token"))
 	if rawItems := strings.TrimSpace(r.PostFormValue("receipt_items")); rawItems != "" {
 		var wire []receiptItemWire
 		if err := json.Unmarshal([]byte(rawItems), &wire); err == nil {
 			for _, item := range wire {
-				fields.receiptItems = append(fields.receiptItems, domain.ReceiptItem{
+				line := domain.ReceiptItem{
 					Name:     item.Name,
 					NameZH:   item.NameZH,
 					Price:    item.Price,
 					Category: item.Category,
-				})
+				}
+				if fields.assign {
+					line.ParticipantIDs = lineParticipants(item.Participants)
+				}
+				fields.receiptItems = append(fields.receiptItems, line)
 			}
 		}
 	}
@@ -232,6 +244,26 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A line-by-line split is made to add up to the total here, tax and
+	// discounts spread over the lines, so each person's share covers them.
+	var spread int64
+	if fields.assign {
+		if len(fields.receiptItems) == 0 {
+			fail("沒有可以逐項分攤的品項，請改成整筆記")
+			return
+		}
+		lines, gap, err := expense.AssignedLines(fields.receiptItems, fields.price)
+		switch {
+		case errors.Is(err, domain.ErrReceiptItemsExceedTotal):
+			fail("品項加總比合計多太多，可能有價格讀錯，請檢查合計或改成整筆記")
+			return
+		case err != nil:
+			fail("沒有可以逐項分攤的品項，請改成整筆記")
+			return
+		}
+		fields.receiptItems, spread = lines, gap
+		fields.participants = withLineParticipants(fields.participants, lines)
+	}
 	if fields.shoppedAt.IsZero() {
 		now := h.nowFor(r, caller, selected)
 		fields.shoppedAt = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
@@ -300,10 +332,14 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 	}
 	h.receipts.discard(fields.receiptToken)
 
+	description := amountSummary(selected.Currency, expense)
+	if fields.assign {
+		description += assignedNote(fields.currency, fields.receiptItems, spread)
+	}
 	result := resultData{
 		Success:     true,
 		Title:       fmt.Sprintf("%s %s", format.CategoryEmoji(fields.category), fields.name),
-		Description: amountSummary(selected.Currency, expense) + receiptNote,
+		Description: description + receiptNote,
 	}
 	if requestID != "" {
 		h.submissions.finish(requestID, result)
@@ -312,6 +348,39 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 }
 
 const maxRequestIDLen = 64
+
+// withLineParticipants adds everyone a 逐項分攤 line names to the people the
+// expense is shared by, so TREK lists each of them on it.
+func withLineParticipants(participants []string, lines []domain.ReceiptItem) []string {
+	out := slices.Clone(participants)
+	for _, line := range lines {
+		for _, id := range line.ParticipantIDs {
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// assignedNote says how a 逐項分攤 receipt was filed: how many lines went to
+// particular people, and what tax or discount was spread over the lines.
+func assignedNote(currency domain.Currency, lines []domain.ReceiptItem, spread int64) string {
+	assigned := 0
+	for _, line := range lines {
+		if len(line.ParticipantIDs) > 0 {
+			assigned++
+		}
+	}
+	note := fmt.Sprintf("，逐項分攤 %d 項（%d 項指定給人）", len(lines), assigned)
+	switch {
+	case spread > 0:
+		note += fmt.Sprintf("，稅金等 %s 已按比例攤進各項", format.Money(currency, decimal.NewFromInt(spread)))
+	case spread < 0:
+		note += fmt.Sprintf("，折扣 %s 已按比例攤進各項", format.Money(currency, decimal.NewFromInt(-spread)))
+	}
+	return note
+}
 
 // createSplit files the scanned receipt one line per expense through the same
 // service the bot uses, so both split the same way (a remainder line for tax
@@ -620,6 +689,18 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		ReceiptToken: h.receipts.put(imgBytes),
 		ReceiptItems: wireItems,
 	})
+}
+
+// lineParticipants are the people one 逐項分攤 line names, blanks dropped; nil
+// when it names nobody, which shares the line with everyone on the expense.
+func lineParticipants(ids []string) []string {
+	var out []string
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func participantsOf(r *http.Request) []string {

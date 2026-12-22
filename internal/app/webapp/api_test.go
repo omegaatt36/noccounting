@@ -882,3 +882,89 @@ func TestHandleCreateExpense_SplitRefusesLinesThatAddUpToMoreThanTheTotal(t *tes
 		t.Errorf("uploaded %d files for a refused split, want none", repo.uploads)
 	}
 }
+
+func TestHandleCreateExpense_AssignFilesOneExpenseWithEachLinesPeople(t *testing.T) {
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "8"}, {ID: "3"}}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	form := expenseForm(map[string]string{
+		"name": "藥妝", "price": "1980", "assign": "1",
+		"receipt_items": `[{"name":"化粧水","price":1000,"participants":["3"]},` +
+			`{"name":"目薬","price":500,"participants":["8"]},{"name":"マスク","price":300}]`,
+	})
+	form["participants"] = []string{"8", "3"}
+
+	body := post(t, handler.handleCreateExpense, "/api/expense", form).Body.String()
+
+	if len(repo.created) != 1 {
+		t.Fatalf("filed %d expenses, want one for the whole receipt:\n%s", len(repo.created), body)
+	}
+	e := repo.created[0]
+	var got []string
+	for _, line := range e.ReceiptItems {
+		got = append(got, fmt.Sprintf("%s %d %v", line.Name, line.Price, line.ParticipantIDs))
+	}
+	if want := []string{"化粧水 1100 [3]", "目薬 550 [8]", "マスク 330 []"}; !slices.Equal(got, want) {
+		t.Errorf("lines = %q, want %q", got, want)
+	}
+	if e.Price != 1980 || !slices.Equal(e.ParticipantIDs, []string{"8", "3"}) {
+		t.Errorf("expense = %d shared by %v, want 1980 shared by 8 and 3", e.Price, e.ParticipantIDs)
+	}
+	if !strings.Contains(body, "逐項分攤 3 項（2 項指定給人），稅金等 NT$180 已按比例攤進各項") {
+		t.Errorf("answer does not say how the receipt was split:\n%s", body)
+	}
+}
+
+func TestHandleCreateExpense_AssignAddsSomeoneALineNamesToTheExpense(t *testing.T) {
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "8"}, {ID: "3"}}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	form := expenseForm(map[string]string{
+		"name": "藥妝", "price": "800", "assign": "1",
+		"receipt_items": `[{"name":"A","price":500,"participants":["8"]},{"name":"B","price":300}]`,
+	})
+	form["participants"] = []string{"3"}
+
+	post(t, handler.handleCreateExpense, "/api/expense", form)
+
+	if len(repo.created) != 1 || !slices.Equal(repo.created[0].ParticipantIDs, []string{"3", "8"}) {
+		t.Errorf("filed %+v, want one expense shared by 3 and the 8 a line names", repo.created)
+	}
+}
+
+func TestHandleCreateExpense_AssignRefusesLinesFarOverTheTotal(t *testing.T) {
+	repo := &stubAccountingRepo{}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	token := handler.receipts.put([]byte("jpeg"))
+	form := expenseForm(map[string]string{
+		"price": "200", "assign": "1", "receipt_token": token,
+		"receipt_items": `[{"name":"A","price":150,"participants":["3"]},{"name":"B","price":150}]`,
+	})
+
+	body := post(t, handler.handleCreateExpense, "/api/expense", form).Body.String()
+
+	if len(repo.created) != 0 || !strings.Contains(body, "品項加總比合計多太多") {
+		t.Errorf("filed %d expenses with answer:\n%s\nwant nothing filed and why", len(repo.created), body)
+	}
+	if repo.uploads != 0 {
+		t.Errorf("uploaded %d files for a refused split, want none", repo.uploads)
+	}
+}
+
+func TestHandleCreateExpense_WithoutAssignALinesPeopleAreIgnored(t *testing.T) {
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "8"}, {ID: "3"}}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+	form := expenseForm(map[string]string{
+		"name": "藥妝", "price": "800",
+		"receipt_items": `[{"name":"A","price":500,"participants":["8"]},{"name":"B","price":300}]`,
+	})
+
+	post(t, handler.handleCreateExpense, "/api/expense", form)
+
+	if len(repo.created) != 1 {
+		t.Fatalf("filed %d expenses, want one", len(repo.created))
+	}
+	for _, line := range repo.created[0].ReceiptItems {
+		if line.ParticipantIDs != nil {
+			t.Errorf("line %q kept %v although 逐項分攤 was off", line.Name, line.ParticipantIDs)
+		}
+	}
+}
