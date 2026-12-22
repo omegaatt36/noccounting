@@ -41,6 +41,9 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.R
 		dayNote = ""
 	}
 	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), dayNote)
+	if receipt.Duplicate != "" {
+		fmt.Fprintf(&sb, "\n%s\n", receipt.Duplicate)
+	}
 
 	keyboard := &tele.ReplyMarkup{}
 	btnCancel := button("❌ 取消", "cancel")
@@ -139,6 +142,9 @@ func (h *Handler) handleReceiptValue(c tele.Context, state *ConversationState, t
 	}
 
 	h.convManager.ClearState(userID)
+	if field == "total" || field == "date" {
+		h.recheckDuplicate(userID, state.ReceiptID)
+	}
 	var (
 		msg      string
 		keyboard *tele.ReplyMarkup
@@ -404,4 +410,45 @@ func receiptCommand(analysis *domain.ReceiptAnalysis) *domain.ReceiptAnalysis {
 		command.Items[i].NameZH = ""
 	}
 	return &command
+}
+
+// duplicateCheckTimeout bounds the look for an earlier filing, which only adds
+// a note: a slow TREK should not hold up the card.
+const duplicateCheckTimeout = 10 * time.Second
+
+// duplicateNote is the card's warning that the receipt looks filed already, on
+// the trip or among the person's other waiting receipts; empty when it does not.
+func (h *Handler) duplicateNote(userID int64, id string, trip domain.Trip, day time.Time, analysis domain.ReceiptAnalysis) string {
+	if analysis.Total == 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), duplicateCheckTimeout)
+	defer cancel()
+	found, err := h.expenseService.FindDuplicate(ctx, trip, day, analysis.Currency, analysis.Total)
+	if err != nil {
+		slog.Warn("Failed to look for an earlier filing of the receipt", "error", err)
+	}
+	switch {
+	case found != nil && found.Lines > 1:
+		return fmt.Sprintf("⚠️ 這天已經有一張一樣合計的收據，拆成 %d 筆（第一筆「%s」），可能重複了", found.Lines, found.Name)
+	case found != nil:
+		return fmt.Sprintf("⚠️ 這天已經有一筆一樣金額的「%s」，可能重複了", found.Name)
+	case h.receipts.Similar(userID, id, day, analysis.Currency, analysis.Total):
+		return "⚠️ 還有一張一樣日期和合計的收據在等確認，可能傳了兩次"
+	}
+	return ""
+}
+
+// recheckDuplicate brings the warning in line with a total or day the person changed.
+func (h *Handler) recheckDuplicate(userID int64, id string) {
+	var (
+		trip     domain.Trip
+		day      time.Time
+		analysis domain.ReceiptAnalysis
+	)
+	if !h.receipts.Update(userID, id, func(r *PendingReceipt) { trip, day, analysis = r.Trip, r.Day, *r.Analysis }) {
+		return
+	}
+	note := h.duplicateNote(userID, id, trip, day, analysis)
+	h.receipts.Update(userID, id, func(r *PendingReceipt) { r.Duplicate = note })
 }

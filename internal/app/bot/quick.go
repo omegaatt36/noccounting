@@ -151,6 +151,7 @@ func (h *Handler) handleQuickExpense(c tele.Context, line string) error {
 		Day:       h.userService.Today(c.Sender().ID, current),
 		DayChosen: true,
 	}
+	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *receipt.Analysis)
 	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
 		return c.Send(fmt.Sprintf("⚠️ 已有 %d 筆待確認，請先記好或取消幾筆再傳\n/cancel 會全部取消", maxPendingReceipts))
 	}

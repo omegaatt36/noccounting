@@ -112,6 +112,7 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 		Image:    imageData,
 		Day:      expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID, current)),
 	}
+	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *analysis)
 	// The count above is checked before the photo is read; photos of one album
 	// pass it together, so the store has the last word.
 	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
