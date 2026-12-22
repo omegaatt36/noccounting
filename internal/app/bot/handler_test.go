@@ -147,7 +147,9 @@ type spyBotAPI struct {
 
 	fileReader io.ReadCloser
 	fileErr    error
-	editCalls  int
+	// editErr is what Edit answers with, as Telegram does for an edit that changes nothing.
+	editErr   error
+	editCalls int
 	// sent and edited are the texts the bot posted or put on an existing message, in order.
 	sent   []any
 	edited []any
@@ -175,6 +177,9 @@ func (m *spyBotAPI) Edit(_ tele.Editable, what any, opts ...any) (*tele.Message,
 		}
 	}
 	m.markups = append(m.markups, markup)
+	if m.editErr != nil {
+		return nil, m.editErr
+	}
 	return &tele.Message{}, nil
 }
 

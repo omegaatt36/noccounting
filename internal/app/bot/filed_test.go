@@ -182,3 +182,20 @@ func stringsOf(values []any) []string {
 	}
 	return out
 }
+
+func TestFiledReceipt_ASecondUndoTapSaysItIsUndone(t *testing.T) {
+	repo := &spyAccountingRepo{}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "single")
+
+	filedCallback(t, h, api, "undo_confirm", id)
+	edits := len(api.edited)
+	second := filedCallback(t, h, api, "undo_confirm", id)
+
+	if len(second.responded) != 1 || second.responded[0].Text != "這張已經撤銷了" {
+		t.Fatalf("second tap answered %+v, want it to say the receipt is undone", second.responded)
+	}
+	if len(api.edited) != edits {
+		t.Errorf("the second tap edited the card %d more times, want the first tap's result kept", len(api.edited)-edits)
+	}
+}
