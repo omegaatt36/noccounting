@@ -71,7 +71,7 @@ DEV_MODE=false                      # skips Telegram auth; listens on 127.0.0.1 
 LOG_LEVEL=INFO
 LLM_API_KEY=...                     # OpenAI-compatible vision API, for receipts
 LLM_BASE_URL=...
-LLM_MODEL=gpt-4o
+LLM_MODEL=gemini-helium
 LLM_REASONING_EFFORT=               # low | medium | high, only for a reasoning model
 ```
 

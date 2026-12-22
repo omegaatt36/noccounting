@@ -80,7 +80,7 @@ func main() {
 	logLevel := env("LOG_LEVEL", "info")
 	llmAPIKey := env("LLM_API_KEY", "")
 	llmBaseURL := env("LLM_BASE_URL", "")
-	llmModel := env("LLM_MODEL", "gpt-4o")
+	llmModel := env("LLM_MODEL", "gemini-helium")
 	llmReasoningEffort := env("LLM_REASONING_EFFORT", "")
 	devMode := os.Getenv("DEV_MODE") == "true"
 
