@@ -27,6 +27,9 @@ type PendingReceipt struct {
 	// explaining how the day was picked.
 	DayChosen bool
 	ReadAt    time.Time
+	// Duplicate says what the receipt may already have been filed or sent as,
+	// empty when nothing looks like it.
+	Duplicate string
 }
 
 // PendingReceipts keeps each read receipt under an id of its own, which its
@@ -107,6 +110,20 @@ func (p *PendingReceipts) Count(userID int64) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.liveLocked(userID))
+}
+
+// Similar reports whether another of the person's waiting receipts, not the one
+// under exceptID, is for total in currency on day: the same photo sent twice.
+func (p *PendingReceipts) Similar(userID int64, exceptID string, day time.Time, currency domain.Currency, total uint64) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, receipt := range p.liveLocked(userID) {
+		if id != exceptID && receipt.Day.Equal(day) &&
+			receipt.Analysis.Currency == currency && receipt.Analysis.Total == total {
+			return true
+		}
+	}
+	return false
 }
 
 // liveLocked drops the person's expired receipts and returns the rest.

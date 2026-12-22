@@ -22,6 +22,9 @@ import (
 )
 
 type spyAccountingRepo struct {
+	// mu guards what the photo tests read concurrently: each photo of an album
+	// looks for an earlier filing on its own goroutine.
+	mu                sync.Mutex
 	createErr         error
 	updateErr         error
 	deleteErr         error
@@ -53,6 +56,8 @@ func (m *spyAccountingRepo) QueryExpenses(_ context.Context, _ domain.Trip) ([]d
 }
 
 func (m *spyAccountingRepo) QueryExpensesWithFilter(_ context.Context, selected domain.Trip, filter expense.ExpenseFilter) ([]domain.Expense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.trips = append(m.trips, selected)
 	m.lastFilter = filter
 	return m.expenses, nil
