@@ -6,7 +6,7 @@ import { confirmAction, haptic, setMainButtonText } from "./telegram.js";
 import type { TelegramContext } from "./telegram.js";
 import { showToast } from "./toast.js";
 import { switchView } from "./navigation.js";
-import { shrinkReceipt } from "./form.js";
+import { shrinkReceipt, UNREADABLE_RECEIPT } from "./form.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -48,6 +48,14 @@ function setEditMode(editing: boolean, ctx: TelegramContext): void {
 function showReceipt(ctx: TelegramContext, id: string, hasReceipt: boolean): void {
   const preview = $("receipt-preview") as HTMLImageElement | null;
   if (!preview) return;
+  const note = $("receipt-preview-note");
+  note?.classList.add("hidden");
+  // A photo this browser cannot draw (an iPhone's HEIC outside Safari) says so
+  // instead of showing as a broken picture.
+  preview.onerror = () => {
+    preview.classList.add("hidden");
+    note?.classList.remove("hidden");
+  };
   if (!hasReceipt || !id) {
     preview.classList.add("hidden");
     preview.removeAttribute("src");
@@ -64,8 +72,14 @@ async function attachReceipt(ctx: TelegramContext, file: File): Promise<void> {
   const indicator = $("receipt-attach-indicator");
   indicator?.classList.remove("hidden");
   try {
+    const receipt = await shrinkReceipt(file);
+    if (!receipt) {
+      haptic(ctx, "notification", "error");
+      showToast("無法讀取照片", UNREADABLE_RECEIPT);
+      return;
+    }
     const form = new FormData();
-    form.append("receipt", await shrinkReceipt(file), "receipt.jpg");
+    form.append("receipt", receipt, "receipt.jpg");
     form.append("id", id);
     if (ctx.initData) form.append("init_data", ctx.initData);
     form.append("trip_id", tripId());

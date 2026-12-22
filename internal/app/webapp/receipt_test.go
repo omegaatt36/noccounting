@@ -26,6 +26,17 @@ func TestHandleReceiptImage_ServesTheReceiptAsAPicture(t *testing.T) {
 	}
 }
 
+func TestHandleReceiptImage_ServesAnIPhonePhotoAsHEIC(t *testing.T) {
+	heic := []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic")
+	handler, _ := devHandler(t, &stubAccountingRepo{receipts: map[string][]byte{"12": heic}}, twoTrips{})
+
+	w := get(t, handler.handleReceiptImage, "/api/expense/receipt?id=12&trip_id=3")
+
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/heic" {
+		t.Errorf("got %d %q, want the photo served as image/heic", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
 func TestHandleReceiptImage_AnythingButAPictureIsNotServed(t *testing.T) {
 	handler, _ := devHandler(t, &stubAccountingRepo{receipts: map[string][]byte{"12": []byte("<html><script>alert(1)</script>")}}, twoTrips{})
 
