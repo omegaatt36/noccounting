@@ -7,9 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/omegaatt36/noccounting/internal/util/imageutil"
 )
 
 // handleReceiptImage shows an expense's receipt, fetched from TREK with the
@@ -39,7 +40,7 @@ func (h *Handler) handleReceiptImage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only a picture is served: a receipt TREK holds as some other file stays in TREK.
-	contentType := receiptContentType(image)
+	contentType := imageutil.ContentType(image)
 	if !strings.HasPrefix(contentType, "image/") {
 		http.Error(w, "receipt is not an image", http.StatusNotFound)
 		return
@@ -107,17 +108,4 @@ func (h *Handler) handleAttachReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = json.NewEncoder(w).Encode(attachReceiptResponse{Success: true})
-}
-
-// heifBrands are the ISO-BMFF brands of HEIC and HEIF photos, as an iPhone saves them.
-var heifBrands = []string{"heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"}
-
-// receiptContentType is http.DetectContentType, which does not know HEIC: an
-// iPhone photo uploaded as it is would be refused as not a picture, though the
-// Telegram app on an iPhone can show it.
-func receiptContentType(image []byte) string {
-	if len(image) >= 12 && string(image[4:8]) == "ftyp" && slices.Contains(heifBrands, string(image[8:12])) {
-		return "image/heic"
-	}
-	return http.DetectContentType(image)
 }

@@ -261,3 +261,62 @@ func TestReceiptCard_FilingEndsItsPromptButNotAnotherCards(t *testing.T) {
 		t.Errorf("state = %+v, want the first card's prompt kept when another card is filed", state)
 	}
 }
+
+func documentContext(api *spyBotAPI, doc *tele.Document, chat tele.ChatType) *spyContext {
+	return &spyContext{
+		sender:  &tele.User{ID: testTelegramUserID},
+		message: &tele.Message{Document: doc, Chat: &tele.Chat{Type: chat}},
+		bot:     api,
+	}
+}
+
+func TestHandleDocument_APhotoSentAsAFileGetsACard(t *testing.T) {
+	for _, doc := range []*tele.Document{
+		{File: tele.File{FileID: "doc-1"}, MIME: "image/heic", FileName: "IMG_0001.HEIC"},
+		{File: tele.File{FileID: "doc-2"}, FileName: "receipt.JPG"},
+	} {
+		t.Run(doc.FileName, func(t *testing.T) {
+			h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
+			api := &spyBotAPI{fileReader: io.NopCloser(bytes.NewReader([]byte("heic")))}
+			if err := h.handleDocument(documentContext(api, doc, tele.ChatPrivate)); err != nil {
+				t.Fatalf("handleDocument: %v", err)
+			}
+			if got := h.receipts.Count(testTelegramUserID); got != 1 {
+				t.Errorf("%d receipts waiting, want the file read like a photo", got)
+			}
+		})
+	}
+}
+
+func TestHandleDocument_AnotherFileIsNotRead(t *testing.T) {
+	pdf := &tele.Document{File: tele.File{FileID: "doc-3"}, MIME: "application/pdf", FileName: "invoice.pdf"}
+
+	h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	ctx := documentContext(&spyBotAPI{}, pdf, tele.ChatPrivate)
+	if err := h.handleDocument(ctx); err != nil {
+		t.Fatalf("handleDocument: %v", err)
+	}
+	if len(ctx.sentMsgs) != 1 || !strings.Contains(ctx.sentMsgs[0].(string), "只能讀收據的圖片檔") || h.receipts.Count(testTelegramUserID) != 0 {
+		t.Errorf("sent %v, want a note that only images are read", ctx.sentMsgs)
+	}
+
+	group := documentContext(&spyBotAPI{}, pdf, tele.ChatGroup)
+	if err := h.handleDocument(group); err != nil {
+		t.Fatalf("handleDocument: %v", err)
+	}
+	if len(group.sentMsgs) != 0 {
+		t.Errorf("sent %v in a group, want silence for a file that is not a receipt", group.sentMsgs)
+	}
+}
+
+func TestHandleDocument_AFileTooLargeToDownloadSaysSo(t *testing.T) {
+	big := &tele.Document{File: tele.File{FileID: "doc-4", FileSize: maxDocumentBytes + 1}, MIME: "image/jpeg"}
+	h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	ctx := documentContext(&spyBotAPI{}, big, tele.ChatPrivate)
+	if err := h.handleDocument(ctx); err != nil {
+		t.Fatalf("handleDocument: %v", err)
+	}
+	if len(ctx.sentMsgs) != 1 || !strings.Contains(ctx.sentMsgs[0].(string), "20MB") {
+		t.Errorf("sent %v, want the size limit named", ctx.sentMsgs)
+	}
+}

@@ -93,8 +93,13 @@ var receiptPrompt = fmt.Sprintf(receiptPromptTemplate, strings.Join(domain.Categ
 
 func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.ReceiptAnalysis, error) {
 	resized, err := imageutil.ResizeAndCompress(imageData, receiptShortEdge, receiptLongEdge, 85)
+	contentType := "image/jpeg"
 	if err != nil {
-		slog.Warn("Failed to resize image, using original", "error", err)
+		// A format Go cannot decode, such as an iPhone's HEIC sent as a file,
+		// goes as it is, labelled as what it is: a vision model that reads it
+		// (Gemini reads HEIC) would be misled by a JPEG label.
+		contentType = imageutil.ContentType(imageData)
+		slog.Warn("Failed to resize image, using original", "error", err, "content_type", contentType)
 		resized = imageData
 	}
 	b64Image := base64.StdEncoding.EncodeToString(resized)
@@ -114,7 +119,7 @@ func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.Recei
 			}
 		}
 
-		analysis, err := a.doAnalyze(ctx, b64Image)
+		analysis, err := a.doAnalyze(ctx, contentType, b64Image)
 		if err == nil {
 			return analysis, nil
 		}
@@ -137,7 +142,7 @@ func (e permanentError) Unwrap() error { return e.err }
 
 var jsonBlockRE = regexp.MustCompile(`(?s)\{.*\}`)
 
-func (a *Analyzer) doAnalyze(ctx context.Context, b64Image string) (*domain.ReceiptAnalysis, error) {
+func (a *Analyzer) doAnalyze(ctx context.Context, contentType, b64Image string) (*domain.ReceiptAnalysis, error) {
 	reqID := uuid.New().String()
 	reqBody := chatRequest{
 		Model: a.model,
@@ -150,7 +155,7 @@ func (a *Analyzer) doAnalyze(ctx context.Context, b64Image string) (*domain.Rece
 					{
 						Type: "image_url",
 						ImageURL: &imageURL{
-							URL: "data:image/jpeg;base64," + b64Image,
+							URL: "data:" + contentType + ";base64," + b64Image,
 						},
 					},
 				},

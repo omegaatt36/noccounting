@@ -65,6 +65,7 @@ func (h *Handler) RegisterHandlers(bot *tele.Bot) {
 
 	bot.Handle(tele.OnText, h.handleText)
 	bot.Handle(tele.OnPhoto, h.handlePhoto)
+	bot.Handle(tele.OnDocument, h.handleDocument)
 	bot.Handle(tele.OnCallback, h.handleCallback)
 }
 
@@ -481,13 +482,48 @@ func receiptDayNote(analysis *domain.ReceiptAnalysis, day time.Time) string {
 }
 
 func (h *Handler) handlePhoto(c tele.Context) error {
-	if !h.expenseService.HasReceiptAnalyzer() {
-		return c.Send("📸 收據分析功能尚未啟用")
-	}
-
 	photo := c.Message().Photo
 	if photo == nil {
 		return c.Send("❌ 無法取得照片")
+	}
+	return h.readReceipt(c, &photo.File)
+}
+
+// maxDocumentBytes is the largest file Telegram lets a bot download.
+const maxDocumentBytes = 20 << 20
+
+// receiptFileExtensions name image files a phone or computer sends as a
+// document when Telegram does not say their type.
+var receiptFileExtensions = []string{".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+
+// handleDocument reads a receipt photo sent as a file, as Telegram does when
+// "send as file" is picked or the photo comes from a computer. An iPhone sends
+// its original HEIC that way. Any other file is not a receipt this can read.
+func (h *Handler) handleDocument(c tele.Context) error {
+	doc := c.Message().Document
+	if doc == nil {
+		return nil
+	}
+	name := strings.ToLower(doc.FileName)
+	isImage := strings.HasPrefix(doc.MIME, "image/") ||
+		slices.ContainsFunc(receiptFileExtensions, func(ext string) bool { return strings.HasSuffix(name, ext) })
+	if !isImage {
+		// In a group, files are shared for other reasons; only a private chat hears why.
+		if chat := c.Message().Chat; chat != nil && chat.Type != tele.ChatPrivate {
+			return nil
+		}
+		return c.Send("📎 只能讀收據的圖片檔（JPEG、PNG、HEIC），其他檔案請用 Mini App 手動新增")
+	}
+	if doc.FileSize > maxDocumentBytes {
+		return c.Send("❌ 這個檔案超過 20MB，Telegram 不讓 bot 下載，請改用「照片」傳")
+	}
+	return h.readReceipt(c, &doc.File)
+}
+
+// readReceipt downloads a receipt image, reads it and puts up its card.
+func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
+	if !h.expenseService.HasReceiptAnalyzer() {
+		return c.Send("📸 收據分析功能尚未啟用")
 	}
 
 	if h.receipts.Count(c.Sender().ID) >= maxPendingReceipts {
@@ -506,7 +542,7 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 		status = nil
 	}
 
-	reader, err := c.Bot().File(&photo.File)
+	reader, err := c.Bot().File(file)
 	if err != nil {
 		slog.Error("Failed to download photo", "error", err)
 		return show(c, status, "❌ 無法下載照片")
