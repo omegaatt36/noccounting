@@ -54,6 +54,8 @@ interface TelegramWebApp {
   ready(): void;
   expand(): void;
   initData: string;
+  // "android", "android_x", "ios", "tdesktop", "weba" and so on.
+  platform?: string;
   colorScheme: "light" | "dark";
   onEvent?(eventType: string, callback: () => void): void;
   initDataUnsafe: {

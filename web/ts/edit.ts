@@ -1,4 +1,5 @@
 import { apiUrl, tripId } from "./api.js";
+import { setupCameraButton } from "./camera.js";
 import { updateExchangeRateVisibility } from "./exchange-rate.js";
 import { clearFields, editingId, selectTab, setDate, formatDate } from "./fields.js";
 import { restoreDefaults } from "./storage.js";
@@ -216,6 +217,7 @@ export function setupEdit(ctx: TelegramContext): void {
     attachInput.value = "";
     if (file) void attachReceipt(ctx, file);
   });
+  setupCameraButton(ctx, "receipt-attach-camera-btn", "receipt-attach-input", (photo) => void attachReceipt(ctx, photo));
 
   document.addEventListener("expense-edited", () => {
     void leaveEdit(ctx).then(() => switchView("list"));

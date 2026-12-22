@@ -19,6 +19,7 @@ import {
   setMoreCategoriesExpanded,
 } from "./fields.js";
 import { resetAssign, setupAssign } from "./assign.js";
+import { setupCameraButton } from "./camera.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -157,10 +158,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
   // scanned receipt splittable or not.
   document.getElementById("price")?.addEventListener("input", refreshSplitOffer);
 
-  receiptFileInput.addEventListener("change", async () => {
-    const file = receiptFileInput.files?.[0];
-    if (!file) return;
-
+  const scan = async (file: File): Promise<void> => {
     receiptIndicator?.classList.remove("hidden");
     haptic(ctx, "impact", "medium");
 
@@ -246,7 +244,13 @@ function setupReceiptUpload(ctx: TelegramContext): void {
       receiptIndicator?.classList.add("hidden");
       receiptFileInput.value = "";
     }
+  };
+
+  receiptFileInput.addEventListener("change", () => {
+    const file = receiptFileInput.files?.[0];
+    if (file) void scan(file);
   });
+  setupCameraButton(ctx, "receipt-camera-btn", "receipt-file-input", (photo) => void scan(photo));
 }
 
 export function setupEventListeners(ctx: TelegramContext): void {

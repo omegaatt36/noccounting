@@ -142,6 +142,10 @@ async function nativeForm(success = false) {
         this.setExport("STORAGE_KEYS", {});
         for (const key of ["saveDefaults", "updateExchangeRateVisibility", "fetchExchangeRate"]) this.setExport(key, key === "saveDefaults" ? () => { saved++; } : () => {});
       }, { context });
+    } else if (name === "camera") {
+      module = new vm.SyntheticModule(["setupCameraButton"], function () {
+        this.setExport("setupCameraButton", () => {});
+      }, { context });
     } else module = new vm.SourceTextModule(await readFile(`internal/app/webapp/static/${name}.js`, "utf8"), { context });
     cache.set(name, module);
     await module.link((specifier) => load(specifier.replace("./", "").replace(".js", "")));
