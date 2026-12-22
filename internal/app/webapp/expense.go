@@ -223,6 +223,15 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
+	// A split the lines cannot make is refused before anything is uploaded,
+	// so the receipt photo is not left in the trip's files linked to nothing.
+	if fields.split && len(fields.receiptItems) > 0 {
+		lines := &domain.ReceiptAnalysis{Total: fields.price, Items: fields.receiptItems}
+		if lines.ItemsExceedTotal() {
+			fail("品項加總比合計多，可能有折扣沒算進去，請改成整筆記")
+			return
+		}
+	}
 	if fields.shoppedAt.IsZero() {
 		now := h.nowFor(r, caller, selected)
 		fields.shoppedAt = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)

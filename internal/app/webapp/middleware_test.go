@@ -355,3 +355,25 @@ func TestLoggingMiddleware(t *testing.T) {
 		}
 	})
 }
+
+// The receipt scan extends its own deadlines past the server's; through the
+// logging wrapper that only works when the wrapper hands over the real writer.
+func TestLoggingLetsAHandlerExtendItsDeadlines(t *testing.T) {
+	var readErr, writeErr error
+	srv := httptest.NewServer(logging()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		rc := http.NewResponseController(w)
+		readErr = rc.SetReadDeadline(time.Now().Add(time.Minute))
+		writeErr = rc.SetWriteDeadline(time.Now().Add(time.Minute))
+	})))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/receipt/analyze")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	resp.Body.Close()
+
+	if readErr != nil || writeErr != nil {
+		t.Errorf("SetReadDeadline = %v, SetWriteDeadline = %v; want both to reach the connection", readErr, writeErr)
+	}
+}
