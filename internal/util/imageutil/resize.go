@@ -8,6 +8,8 @@ import (
 	_ "image/png"
 
 	"golang.org/x/image/draw"
+	// A receipt sent as a file can be WebP, as an Android screenshot often is.
+	_ "golang.org/x/image/webp"
 )
 
 // ResizeAndCompress caps the shorter side at maxShort and the longer at maxLong, then encodes JPEG at the given quality.

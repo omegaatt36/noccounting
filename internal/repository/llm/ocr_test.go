@@ -290,3 +290,19 @@ func TestOCRAsksAgainAfterAServerError(t *testing.T) {
 		t.Errorf("the model was asked %d times, want the first try and 2 retries", transport.calls)
 	}
 }
+
+// An iPhone photo sent as a file is HEIC, which Go cannot decode to shrink: it
+// goes as it is, and its label must say HEIC or the model reads it as a broken JPEG.
+func TestOCRRequestLabelsAnUndecodedPhotoAsWhatItIs(t *testing.T) {
+	heic := []byte("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic")
+	transport := &spyTransport{content: `{"items":[],"currency":"JPY","total":0}`}
+	analyzer := NewAnalyzer("https://example.test", "key", "model")
+	analyzer.httpClient.Transport = transport
+	if _, err := analyzer.Analyze(context.Background(), heic); err != nil {
+		t.Fatal(err)
+	}
+	url := transport.request.Messages[1].Content[1].ImageURL.URL
+	if want := "data:image/heic;base64," + base64.StdEncoding.EncodeToString(heic); url != want {
+		t.Errorf("image URL = %.60q, want the HEIC sent untouched with its own type", url)
+	}
+}
