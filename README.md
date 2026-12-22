@@ -2,7 +2,7 @@
 
 A travel expense tracker for Telegram, backed by your own self-hosted [TREK](https://github.com/mauriceboe/TREK) instance.
 
-Log expenses from a Mini App, scan receipts with an LLM (filed whole or one expense per line), and see who owes whom. Every expense lives in a TREK trip, so there is no second database.
+Log expenses from a Mini App, scan receipts with an LLM (filed whole, or one expense per line with the tax spread over them), and see who owes whom. Every expense lives in a TREK trip, so there is no second database.
 
 ## Install
 

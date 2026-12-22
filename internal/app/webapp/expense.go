@@ -347,6 +347,9 @@ func (h *Handler) createSplit(ctx context.Context, trip domain.Trip, fields expe
 
 	// The answer is a toast, so it names the count, not every line; 明細 lists them.
 	description := fmt.Sprintf("共 %s，記成 %d 筆", format.Money(fields.currency, decimal.NewFromUint64(fields.price)), len(filed.Filed))
+	if filed.Spread > 0 {
+		description += fmt.Sprintf("，稅金等 %s 已攤進各項", format.Money(fields.currency, decimal.NewFromInt(filed.Spread)))
+	}
 	if len(filed.Failed) > 0 {
 		description += fmt.Sprintf("，%d 項沒有記到，請手動補記", len(filed.Failed))
 	}

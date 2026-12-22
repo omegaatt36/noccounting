@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -218,7 +220,8 @@ func ReceiptDay(analysis *domain.ReceiptAnalysis, trip domain.Trip, today time.T
 	return day
 }
 
-// RemainderName is the line a split receipt gets for what its items do not add up to (tax, service fees), so the lines sum to the total.
+// RemainderName is the line a split receipt gets for what its items fall short
+// of the total by, when the gap is too large to spread over them.
 const RemainderName = "稅金／服務費等"
 
 type ReceiptRequest struct {
@@ -242,6 +245,9 @@ type ReceiptResult struct {
 	Failed     []domain.ReceiptItem
 	// ReceiptMissing is set when there was an image that could not be attached.
 	ReceiptMissing bool
+	// Spread is what the total exceeds the items by, added to the filed lines
+	// in proportion to their prices; zero when the receipt was not split that way.
+	Spread int64
 }
 
 // CreateFromAnalysis treats a split that files some lines and loses others as no error: the result names both. Filing nothing is one.
@@ -271,7 +277,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 		method = domain.PaymentMethodCash
 	}
 
-	lines := splitLines(analysis, category)
+	lines, spread := splitLines(analysis, category)
 	// With no priced line there is nothing to split into, so the receipt is filed whole.
 	split := req.SplitItems && len(lines) > 0
 
@@ -312,6 +318,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 		return result, nil
 	}
 
+	result.Spread = spread
 	var firstErr error
 	// One form filed as several lines: each line gets its own idempotency key,
 	// or the backend would answer every line after the first with the first one.
@@ -355,9 +362,19 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 	return result, nil
 }
 
-// splitLines are the items with a price, plus a last line for the difference to the receipt's total when they fall short.
-func splitLines(analysis *domain.ReceiptAnalysis, category domain.Category) []domain.ReceiptItem {
-	lines := make([]domain.ReceiptItem, 0, len(analysis.Items)+1)
+// maxSpreadPercent is how far the total may exceed the items, as a percentage
+// of them, for the difference to be read as tax and service charge and spread
+// over the items: a Japanese receipt that adds 8% or 10% tax after its lines,
+// or a 10% service charge on top. A larger gap more likely means lines the
+// model did not read, which spreading would hide inside the lines it did.
+const maxSpreadPercent = 20
+
+// splitLines are the items with a price, made to add up to the receipt's total.
+// A difference within maxSpreadPercent is spread over them in proportion to
+// their prices, so each line and its category carry their share of the tax; a
+// larger one gets a line of its own. spread is the amount spread, zero when none.
+func splitLines(analysis *domain.ReceiptAnalysis, category domain.Category) (lines []domain.ReceiptItem, spread int64) {
+	lines = make([]domain.ReceiptItem, 0, len(analysis.Items)+1)
 	var sum int64
 	for _, item := range analysis.Items {
 		if item.Price <= 0 {
@@ -367,14 +384,45 @@ func splitLines(analysis *domain.ReceiptAnalysis, category domain.Category) []do
 		lines = append(lines, item)
 		sum += item.Price
 	}
-	if len(lines) > 0 && analysis.Total > uint64(sum) {
-		lines = append(lines, domain.ReceiptItem{
-			Name:     RemainderName,
-			Price:    int64(analysis.Total) - sum,
-			Category: category,
-		})
+	if len(lines) == 0 || analysis.Total <= uint64(sum) {
+		return lines, 0
 	}
-	return lines
+	diff := int64(analysis.Total) - sum
+	if diff*100 <= sum*maxSpreadPercent {
+		spreadInProportion(lines, sum, diff)
+		return lines, diff
+	}
+	return append(lines, domain.ReceiptItem{
+		Name:     RemainderName,
+		Price:    diff,
+		Category: category,
+	}), 0
+}
+
+// spreadInProportion adds diff to lines in proportion to their prices, which
+// add up to sum. Each line gets the whole part of its share and the units left
+// over go to the lines with the largest fractions (the earlier line on a tie),
+// so the lines gain exactly diff.
+func spreadInProportion(lines []domain.ReceiptItem, sum, diff int64) {
+	// Shares are worked in big integers: price times diff can pass int64 on
+	// totals the analyzer still accepts.
+	total, gap := big.NewInt(sum), big.NewInt(diff)
+	fractions := make([]*big.Int, len(lines))
+	given := int64(0)
+	for i := range lines {
+		share, fraction := new(big.Int).QuoRem(new(big.Int).Mul(big.NewInt(lines[i].Price), gap), total, new(big.Int))
+		lines[i].Price += share.Int64()
+		given += share.Int64()
+		fractions[i] = fraction
+	}
+	order := make([]int, len(lines))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return fractions[b].Cmp(fractions[a]) })
+	for _, i := range order[:diff-given] {
+		lines[i].Price++
+	}
 }
 
 func (s *Service) FetchExchangeRate(ctx context.Context, source, target domain.Currency) (decimal.Decimal, error) {

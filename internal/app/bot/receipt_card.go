@@ -383,6 +383,9 @@ func splitReceiptMessage(trip domain.Trip, analysis *domain.ReceiptAnalysis, res
 		fmt.Fprintf(&sb, "%d. %s %s %s\n",
 			i+1, format.CategoryEmoji(item.Category), item.Name, format.Money(analysis.Currency, decimal.NewFromInt(item.Price)))
 	}
+	if result.Spread > 0 {
+		fmt.Fprintf(&sb, "\n🧾 品項外的 %s（稅金、服務費）已依金額攤進各項\n", format.Money(analysis.Currency, decimal.NewFromInt(result.Spread)))
+	}
 	if len(result.Failed) > 0 {
 		fmt.Fprintf(&sb, "\n❌ %d 項新增失敗，請用 Mini App 補記：\n", len(result.Failed))
 		for _, item := range result.Failed {
