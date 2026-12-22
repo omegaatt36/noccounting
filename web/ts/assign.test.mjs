@@ -1,0 +1,33 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { assignOffer, assignTotals, withOwners } from "../../internal/app/webapp/static/assign.js";
+
+const drugstore = [
+  { name: "化粧水", price: 1000 },
+  { name: "目薬", price: 500 },
+  { name: "マスク", price: 300 },
+];
+
+test("two priced lines can be split by line", () => {
+  assert.equal(assignOffer(drugstore, 1980), 3);
+  assert.equal(assignOffer([{ price: 500 }, { price: 0 }], 500), 0);
+  assert.equal(assignOffer(drugstore, 0), 0);
+  assert.equal(assignOffer(null, 1980), 0);
+});
+
+test("a discount within a fifth of the lines still splits, a larger gap does not", () => {
+  assert.equal(assignOffer(drugstore, 1500), 3);
+  assert.equal(assignOffer(drugstore, 1400), 0);
+});
+
+test("each person comes to their own lines, a part of the shared ones and the tax", () => {
+  const totals = assignTotals(drugstore, ["3", "8", null], ["3", "8"], 1980);
+  assert.equal(totals.get("3"), 1265);
+  assert.equal(totals.get("8"), 715);
+});
+
+test("a line given to someone names them, a shared one names nobody", () => {
+  const posted = withOwners([...drugstore, { name: "袋", price: 5, participants: ["3"] }], ["3", null, "8", null]);
+  assert.deepEqual(posted.map((line) => line.participants ?? null), [["3"], null, ["8"], null]);
+  assert.equal(drugstore[0].participants, undefined);
+});

@@ -175,12 +175,22 @@ func (r *tripRepo) newBudgetItem(ctx context.Context, e *domain.Expense) (budget
 		return budgetItemRequest{}, err
 	}
 
-	ticket, err := r.ticketJSON(e, participants)
+	lineParts, err := r.linePartsFor(ctx, e)
 	if err != nil {
 		return budgetItemRequest{}, err
 	}
+	lines, err := r.ticketLines(e, participants, lineParts)
+	if err != nil {
+		return budgetItemRequest{}, err
+	}
+	var ticket string
+	if len(lines) > 0 {
+		if ticket, err = encodeTicket(e, lines); err != nil {
+			return budgetItemRequest{}, err
+		}
+	}
 
-	return budgetItemRequest{
+	body := budgetItemRequest{
 		Name:           strings.TrimSpace(e.Name),
 		Category:       string(e.Category),
 		Currency:       e.Currency,
@@ -191,7 +201,23 @@ func (r *tripRepo) newBudgetItem(ctx context.Context, e *domain.Expense) (budget
 		MemberIDs:      &participants,
 		ReceiptFileIDs: receiptFileIDs(e),
 		TicketJSON:     ticket,
-	}, nil
+	}
+
+	// Lines for different people make a receipt split, which TREK settles from
+	// each member's amount; TREK's own editor sends them worked out the same way.
+	if lineParts != nil {
+		members, err := memberShares(e, total, participants, lines)
+		if err != nil {
+			return budgetItemRequest{}, err
+		}
+		ids := make([]int64, 0, len(members))
+		for _, member := range members {
+			ids = append(ids, member.UserID)
+		}
+		body.Members = &members
+		body.MemberIDs = &ids
+	}
+	return body, nil
 }
 
 func receiptFileIDs(e *domain.Expense) []int64 {
@@ -251,6 +277,8 @@ type budgetItemRequest struct {
 	ExpenseDate  string          `json:"expense_date"`
 	Payers       *[]TrekPayer    `json:"payers,omitempty"`
 	MemberIDs    *[]int64        `json:"member_ids,omitempty"`
+	// Members carries each person's amount, only on a receipt split line by line.
+	Members *[]budgetItemMember `json:"members,omitempty"`
 
 	ReceiptFileIDs []int64 `json:"receipt_file_ids,omitempty"`
 	TicketJSON     string  `json:"ticket_json,omitempty"`

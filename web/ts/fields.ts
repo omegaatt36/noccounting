@@ -1,3 +1,5 @@
+import { refreshAssignOffer, resetAssign } from "./assign.js";
+
 const $ = (id: string) => document.getElementById(id);
 
 export function formatDate(d: Date): string {
@@ -79,6 +81,7 @@ export function clearFields(): void {
   if (receiptToken) receiptToken.value = "";
   if (receiptItems) receiptItems.value = "";
   offerSplit(0);
+  resetAssign();
   renewRequestId();
 
   const display = $("numpad-display");
@@ -127,7 +130,7 @@ export function splitOffer(items: unknown, total: unknown): { lines: number; not
 }
 
 // refreshSplitOffer checks the scanned lines against the total in the form now,
-// so a total changed after the scan shows or hides 拆開記 to match.
+// so a total changed after the scan shows or hides 拆開記 and 逐項分攤 to match.
 export function refreshSplitOffer(): void {
   const raw = ($("receipt-items") as HTMLInputElement | null)?.value ?? "";
   let items: unknown = null;
@@ -139,4 +142,5 @@ export function refreshSplitOffer(): void {
   const total = Number(($("price") as HTMLInputElement | null)?.value || "0");
   const offer = splitOffer(items, total);
   offerSplit(offer.lines, offer.note);
+  refreshAssignOffer();
 }

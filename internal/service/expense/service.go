@@ -399,11 +399,61 @@ func splitLines(analysis *domain.ReceiptAnalysis, category domain.Category) (lin
 	}), 0
 }
 
+// AssignedLines are a scanned receipt's priced lines made to add up to total,
+// for an expense split line by line between people, where every unit has to
+// land on a line someone carries. A gap within maxSpreadPercent either way is
+// spread over the lines in proportion to their prices: tax added after the
+// lines, or a coupon or tax-free discount taken off the whole receipt. A larger
+// shortfall gets a line of its own, shared by everyone on the expense; lines
+// that add up to more than that over the total are refused, since they more
+// likely hold a price the model misread. spread is the amount spread, negative
+// for a discount. Each line keeps the people it was given.
+func AssignedLines(items []domain.ReceiptItem, total uint64) (lines []domain.ReceiptItem, spread int64, err error) {
+	lines = make([]domain.ReceiptItem, 0, len(items)+1)
+	var sum int64
+	for _, item := range items {
+		if item.Price <= 0 {
+			slog.Debug("skipping non-positive receipt item", "name", item.Name, "price", item.Price)
+			continue
+		}
+		item.ParticipantIDs = slices.Clone(item.ParticipantIDs)
+		lines = append(lines, item)
+		sum += item.Price
+	}
+	if len(lines) == 0 {
+		return nil, 0, domain.ErrReceiptWithoutItems
+	}
+
+	diff := int64(total) - sum
+	switch {
+	case diff == 0:
+		return lines, 0, nil
+	case abs(diff)*100 <= sum*maxSpreadPercent:
+		spreadInProportion(lines, sum, diff)
+		return lines, diff, nil
+	case diff > 0:
+		return append(lines, domain.ReceiptItem{Name: RemainderName, Price: diff, Category: lines[0].Category}), 0, nil
+	default:
+		return nil, 0, domain.ErrReceiptItemsExceedTotal
+	}
+}
+
+func abs(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
 // spreadInProportion adds diff to lines in proportion to their prices, which
-// add up to sum. Each line gets the whole part of its share and the units left
-// over go to the lines with the largest fractions (the earlier line on a tie),
-// so the lines gain exactly diff.
+// add up to sum; a negative diff takes off. Each line gets the whole part of
+// its share and the units left over go to the lines with the largest fractions
+// (the earlier line on a tie), so the lines change by exactly diff.
 func spreadInProportion(lines []domain.ReceiptItem, sum, diff int64) {
+	sign := int64(1)
+	if diff < 0 {
+		sign, diff = -1, -diff
+	}
 	// Shares are worked in big integers: price times diff can pass int64 on
 	// totals the analyzer still accepts.
 	total, gap := big.NewInt(sum), big.NewInt(diff)
@@ -411,7 +461,7 @@ func spreadInProportion(lines []domain.ReceiptItem, sum, diff int64) {
 	given := int64(0)
 	for i := range lines {
 		share, fraction := new(big.Int).QuoRem(new(big.Int).Mul(big.NewInt(lines[i].Price), gap), total, new(big.Int))
-		lines[i].Price += share.Int64()
+		lines[i].Price += sign * share.Int64()
 		given += share.Int64()
 		fractions[i] = fraction
 	}
@@ -421,7 +471,7 @@ func spreadInProportion(lines []domain.ReceiptItem, sum, diff int64) {
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return fractions[b].Cmp(fractions[a]) })
 	for _, i := range order[:diff-given] {
-		lines[i].Price++
+		lines[i].Price += sign
 	}
 }
 

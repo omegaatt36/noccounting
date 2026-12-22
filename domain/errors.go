@@ -16,6 +16,9 @@ var ErrUnsupportedCurrency = errors.New("unsupported currency")
 // ErrReceiptWithoutTotal: neither the receipt's total nor its lines could be read.
 var ErrReceiptWithoutTotal = errors.New("the receipt has no total")
 
+// ErrReceiptWithoutItems: a split line by line was asked of a receipt with no priced line.
+var ErrReceiptWithoutItems = errors.New("the receipt has no priced line")
+
 // ErrReceiptItemsExceedTotal: a receipt whose lines add up to more than its total cannot be split without recording more than was paid.
 var ErrReceiptItemsExceedTotal = errors.New("the receipt's lines add up to more than its total")
 

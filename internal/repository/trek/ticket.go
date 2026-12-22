@@ -1,6 +1,7 @@
 package trek
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -28,27 +29,50 @@ type ticketReceipt struct {
 }
 
 func (r *tripRepo) ticketJSON(e *domain.Expense, participants []int64) (string, error) {
+	lines, err := r.ticketLines(e, participants, nil)
+	if err != nil || len(lines) == 0 {
+		return "", err
+	}
+	return encodeTicket(e, lines)
+}
+
+func encodeTicket(e *domain.Expense, lines []ticketLine) (string, error) {
+	stored, err := json.Marshal(ticketReceipt{Items: lines})
+	if err != nil {
+		return "", fmt.Errorf("writing the receipt lines of %q: %w", e.Name, err)
+	}
+	return string(stored), nil
+}
+
+// ticketLines are the receipt's lines as TREK stores them. lineParts, when not
+// nil, names who each line of e.ReceiptItems is for, by index; a line without
+// its own people, and every line when lineParts is nil, is for participants.
+func (r *tripRepo) ticketLines(e *domain.Expense, participants []int64, lineParts [][]int64) ([]ticketLine, error) {
 	if e == nil || len(e.ReceiptItems) == 0 {
-		return "", nil
+		return nil, nil
 	}
 
 	perUnit, known := minorUnitsFor(e.Currency)
 	if !known {
-		return "", fmt.Errorf("%w: a receipt line of %s cannot be written in major units, because noccounting has no minor-unit table entry for %s",
+		return nil, fmt.Errorf("%w: a receipt line of %s cannot be written in major units, because noccounting has no minor-unit table entry for %s",
 			ErrInvalidExpense, e.Currency, e.Currency)
 	}
 
-	parts := slices.Clone(participants)
-	if parts == nil {
-		parts = []int64{}
+	shared := slices.Clone(participants)
+	if shared == nil {
+		shared = []int64{}
 	}
 
 	items := make([]ticketLine, 0, len(e.ReceiptItems))
 	var refused []string
-	for _, line := range e.ReceiptItems {
+	for i, line := range e.ReceiptItems {
 		if line.Price <= 0 || line.Price > int64(maxMinorAmount) {
 			refused = append(refused, line.Name)
 			continue
+		}
+		parts := shared
+		if i < len(lineParts) && lineParts[i] != nil {
+			parts = lineParts[i]
 		}
 		items = append(items, ticketLine{
 			Name:   line.Name,
@@ -61,16 +85,68 @@ func (r *tripRepo) ticketJSON(e *domain.Expense, participants []int64) (string, 
 		slog.Warn("receipt lines noccounting cannot store were left off the item's receipt",
 			"trip_id", r.tripID, "name", e.Name, "currency", e.Currency, "lines", refused)
 	}
+	return items, nil
+}
 
-	if len(items) == 0 {
-		return "", nil
+// assignsLines reports an expense whose receipt lines name their own people,
+// as the Mini App's 逐項分攤 files them.
+func assignsLines(e *domain.Expense) bool {
+	for _, line := range e.ReceiptItems {
+		if line.ParticipantIDs != nil {
+			return true
+		}
 	}
+	return false
+}
 
-	stored, err := json.Marshal(ticketReceipt{Items: items})
+// linePartsFor resolves who each receipt line is for, by index; nil when no
+// line names its own people. A line naming nobody is for the whole expense.
+func (r *tripRepo) linePartsFor(ctx context.Context, e *domain.Expense) ([][]int64, error) {
+	if !assignsLines(e) {
+		return nil, nil
+	}
+	parts := make([][]int64, len(e.ReceiptItems))
+	for i, line := range e.ReceiptItems {
+		if len(line.ParticipantIDs) == 0 {
+			continue
+		}
+		ids, err := r.payers.Participants(ctx, line.ParticipantIDs)
+		if err != nil {
+			return nil, fmt.Errorf("who line %q of %q is for: %w", line.Name, e.Name, err)
+		}
+		parts[i] = ids
+	}
+	return parts, nil
+}
+
+// memberShares are what each person owes for an expense split line by line,
+// worked out as TREK's own cost editor does when it saves a receipt split:
+// everyone on the expense is listed, at zero when no line is theirs. The lines
+// must add up to the total, or the settlement would carry a difference nobody
+// owes.
+func memberShares(e *domain.Expense, total float64, participants []int64, lines []ticketLine) ([]budgetItemMember, error) {
+	split, err := splitTicketLines(lines)
 	if err != nil {
-		return "", fmt.Errorf("writing the receipt lines of %q: %w", e.Name, err)
+		return nil, fmt.Errorf("%w: the receipt lines of %q: %w", ErrInvalidExpense, e.Name, err)
 	}
-	return string(stored), nil
+	if want := hundredths(decimal.NewFromFloat(total)); split.total != want {
+		return nil, fmt.Errorf("%w: the receipt lines of %q add up to %s, not its total %s, so the split would leave a difference nobody owes",
+			ErrInvalidExpense, e.Name, decimal.New(split.total, -2), decimal.New(want, -2))
+	}
+
+	ids := slices.Clone(participants)
+	for id := range split.shares {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+
+	members := make([]budgetItemMember, 0, len(ids))
+	for _, id := range ids {
+		amount := decimal.New(split.shares[id], -2).InexactFloat64()
+		members = append(members, budgetItemMember{UserID: id, Amount: &amount})
+	}
+	return members, nil
 }
 
 func decodeTicketJSON(stored string, currency domain.Currency) []domain.ReceiptItem {
