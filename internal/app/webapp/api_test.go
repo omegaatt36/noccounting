@@ -866,8 +866,9 @@ func TestHandleCreateExpense_SplitFilesEachScannedLine(t *testing.T) {
 func TestHandleCreateExpense_SplitRefusesLinesThatAddUpToMoreThanTheTotal(t *testing.T) {
 	repo := &stubAccountingRepo{}
 	handler, _ := devHandler(t, repo, twoTrips{})
+	token := handler.receipts.put([]byte("jpeg"))
 	form := expenseForm(map[string]string{
-		"price": "200", "split": "1",
+		"price": "200", "split": "1", "receipt_token": token,
 		"receipt_items": `[{"name":"A","price":150},{"name":"B","price":150}]`,
 	})
 
@@ -875,5 +876,9 @@ func TestHandleCreateExpense_SplitRefusesLinesThatAddUpToMoreThanTheTotal(t *tes
 
 	if len(repo.created) != 0 || !strings.Contains(body, "請改成整筆記") {
 		t.Errorf("filed %d expenses with answer:\n%s\nwant nothing filed and a note to file it whole", len(repo.created), body)
+	}
+	// A refused split must not leave its photo in the trip's files with nothing linked to it.
+	if repo.uploads != 0 {
+		t.Errorf("uploaded %d files for a refused split, want none", repo.uploads)
 	}
 }

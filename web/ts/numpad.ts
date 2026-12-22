@@ -33,11 +33,17 @@ export function setupNumpad(ctx: TelegramContext): void {
   backButton?.onClick(closeNumpad);
   backdrop?.addEventListener("click", closeNumpad);
 
+  // priceChanged tells the rest of the form, since a value set from script fires no input event.
+  function priceChanged(): void {
+    updateDisplay();
+    priceField!.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
   numpadClear?.addEventListener("click", () => {
     expr = "";
     priceField.value = "";
     lastSyncedPrice = "";
-    updateDisplay();
+    priceChanged();
     haptic(ctx, "impact", "light");
   });
 
@@ -159,7 +165,7 @@ export function setupNumpad(ctx: TelegramContext): void {
       const total = terms.reduce((sum, t) => sum + parseInt(t, 10), 0);
       priceField!.value = total > 0 ? String(total) : "";
       lastSyncedPrice = priceField!.value;
-      updateDisplay();
+      priceChanged();
     });
   });
 

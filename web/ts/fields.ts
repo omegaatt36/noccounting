@@ -95,13 +95,48 @@ export function clearFields(): void {
 }
 
 // offerSplit shows 拆開記 for a scanned receipt with at least two lines, and
-// hides and unticks it otherwise; 0 lines is how a cleared form says so.
-export function offerSplit(lines: number): void {
+// hides and unticks it otherwise; 0 lines is how a cleared form says so. A note
+// says why it is gone when the reason is not plain.
+export function offerSplit(lines: number, note = ""): void {
   const row = $("split-row");
   const toggle = $("split-toggle") as HTMLInputElement | null;
   const label = $("split-label");
+  const noteEl = $("split-note");
   const show = lines >= 2;
   row?.classList.toggle("hidden", !show);
   if (toggle && !show) toggle.checked = false;
   if (label && show) label.textContent = `拆開記：${lines} 項各記一筆`;
+  if (noteEl) {
+    noteEl.textContent = show ? "" : note;
+    noteEl.classList.toggle("hidden", show || note === "");
+  }
+}
+
+// splitOffer reads the scanned lines against a total: they split only when they
+// add up to no more than it, since a larger sum is a discount the model missed.
+export function splitOffer(items: unknown, total: unknown): { lines: number; note: string } {
+  if (!Array.isArray(items) || typeof total !== "number" || !(total > 0)) return { lines: 0, note: "" };
+  const prices = items
+    .map((item) => (typeof item?.price === "number" ? item.price : 0))
+    .filter((price) => price > 0);
+  const sum = prices.reduce((a, b) => a + b, 0);
+  if (sum > total) {
+    return { lines: 0, note: `品項加總 ${sum.toLocaleString()} 比合計多，可能有折扣沒算進去，只能整筆記` };
+  }
+  return { lines: sum > 0 ? prices.length : 0, note: "" };
+}
+
+// refreshSplitOffer checks the scanned lines against the total in the form now,
+// so a total changed after the scan shows or hides 拆開記 to match.
+export function refreshSplitOffer(): void {
+  const raw = ($("receipt-items") as HTMLInputElement | null)?.value ?? "";
+  let items: unknown = null;
+  try {
+    items = raw ? JSON.parse(raw) : null;
+  } catch {
+    items = null;
+  }
+  const total = Number(($("price") as HTMLInputElement | null)?.value || "0");
+  const offer = splitOffer(items, total);
+  offerSplit(offer.lines, offer.note);
 }

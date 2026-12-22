@@ -109,6 +109,13 @@ func (lrw *loggedResponseWriter) WriteHeader(code int) {
 	}
 }
 
+// Unwrap lets http.ResponseController reach the connection underneath, so a
+// handler that extends its own deadlines (the receipt scan) is not held to the
+// server-wide ones.
+func (lrw *loggedResponseWriter) Unwrap() http.ResponseWriter {
+	return lrw.ResponseWriter
+}
+
 func (lrw *loggedResponseWriter) Write(data []byte) (int, error) {
 	if !lrw.headerWritten {
 		lrw.statusCode = http.StatusOK
