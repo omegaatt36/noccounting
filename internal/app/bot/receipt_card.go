@@ -17,7 +17,9 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 )
 
-func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.ReplyMarkup) {
+// renderReceiptMessage draws the receipt's card; waiting counts the person's
+// receipts waiting now, this one included, and two or more offer 全部整筆記.
+func (h *Handler) renderReceiptMessage(receipt *PendingReceipt, waiting int) (string, *tele.ReplyMarkup) {
 	current, analysis, day := receipt.Trip, receipt.Analysis, receipt.Day
 	button := func(label, action string) tele.Btn {
 		return (&tele.ReplyMarkup{}).Data(label, "receipt", action, receipt.ID)
@@ -66,7 +68,11 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt) (string, *tele.R
 		actions = append(actions, button("📋 拆開記", "split"))
 	}
 	btnToggleMethod := button("💳 切換付款方式 ("+format.PaymentLabel(analysis.PaymentMethod)+")", "toggle_method")
-	rows := append([]tele.Row{keyboard.Row(actions...)}, editRows...)
+	rows := []tele.Row{keyboard.Row(actions...)}
+	if waiting > 1 {
+		rows = append(rows, keyboard.Row(button("🗂 全部整筆記", "all")))
+	}
+	rows = append(rows, editRows...)
 	rows = append(rows, keyboard.Row(btnToggleMethod), keyboard.Row(btnCancel))
 	keyboard.Inline(rows...)
 	return sb.String(), keyboard
@@ -145,11 +151,7 @@ func (h *Handler) handleReceiptValue(c tele.Context, state *ConversationState, t
 	if field == "total" || field == "date" {
 		h.recheckDuplicate(userID, state.ReceiptID)
 	}
-	var (
-		msg      string
-		keyboard *tele.ReplyMarkup
-	)
-	h.receipts.Update(userID, state.ReceiptID, func(r *PendingReceipt) { msg, keyboard = h.renderReceiptMessage(r) })
+	msg, keyboard, _ := h.renderPending(userID, state.ReceiptID, nil)
 	return show(c, state.ReceiptCard, msg, keyboard)
 }
 
@@ -235,17 +237,12 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		return c.Send(receiptPrompts[action])
 
 	case "category", "back", "cat":
-		var (
-			msg      string
-			keyboard *tele.ReplyMarkup
-		)
-		ok := h.receipts.Update(userID, id, func(r *PendingReceipt) {
+		msg, keyboard, ok := h.renderPending(userID, id, func(r *PendingReceipt) {
 			if action == "cat" && len(parts) > 3 {
 				if category := domain.Category(parts[3]); category.IsValid() {
 					r.Analysis.Category = category
 				}
 			}
-			msg, keyboard = h.renderReceiptMessage(r)
 		})
 		if !ok {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
@@ -265,17 +262,12 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		return show(c, c.Message(), withNote(c.Message(), "❌ 已取消這張收據"))
 
 	case "toggle_method":
-		var (
-			method   domain.PaymentMethod
-			msg      string
-			keyboard *tele.ReplyMarkup
-		)
-		// Rendered under the store's lock, so a second tap cannot change the receipt while it is read.
-		if ok := h.receipts.Update(userID, id, func(r *PendingReceipt) {
+		var method domain.PaymentMethod
+		msg, keyboard, ok := h.renderPending(userID, id, func(r *PendingReceipt) {
 			r.Analysis.PaymentMethod = nextPaymentMethod(r.Analysis.PaymentMethod)
 			method = r.Analysis.PaymentMethod
-			msg, keyboard = h.renderReceiptMessage(r)
-		}); !ok {
+		})
+		if !ok {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
 		_ = c.Respond(&tele.CallbackResponse{Text: "付款方式切換為: " + format.PaymentLabel(method)})
@@ -294,6 +286,9 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		}
 		h.dropReceiptPrompt(userID, id)
 		return h.fileReceipt(c, receipt, action == "split")
+
+	case "all":
+		return h.fileBatch(c)
 	}
 
 	return c.Respond(&tele.CallbackResponse{Text: "未知操作"})
@@ -325,17 +320,27 @@ func nextPaymentMethod(current domain.PaymentMethod) domain.PaymentMethod {
 // fileReceipt turns the receipt's card into what was filed, with buttons to edit
 // or undo it, so the outcome sits where the choice was made.
 func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split bool) error {
+	card := c.Message()
+	msg, keyboard, err := h.fileOnCard(c.Sender().ID, card, receipt, split)
+	if err != nil {
+		_ = c.Respond(&tele.CallbackResponse{Text: "新增失敗"})
+		return show(c, card, msg)
+	}
+	_ = c.Respond(&tele.CallbackResponse{Text: "新增成功！"})
+	return show(c, card, msg, keyboard)
+}
+
+// fileOnCard files the receipt and returns what its card becomes: the filed
+// expense with its buttons, or, with the error, the card with why it failed.
+func (h *Handler) fileOnCard(telegramUserID int64, card *tele.Message, receipt *PendingReceipt, split bool) (string, *tele.ReplyMarkup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	card := c.Message()
-	telegramUserID := c.Sender().ID
 	u, err := h.userService.GetUser(domain.GetUserRequest{
 		TelegramID: &telegramUserID,
 	})
 	if err != nil {
-		_ = c.Respond(&tele.CallbackResponse{Text: "取得用戶失敗"})
-		return show(c, card, withNote(card, "❌ 無法取得用戶資訊"))
+		return withNote(card, "❌ 無法取得用戶資訊"), nil, err
 	}
 
 	analysis := receipt.Analysis
@@ -352,11 +357,8 @@ func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split boo
 	})
 	if err != nil {
 		slog.Error("Failed to create expense from receipt", "error", err, "split", split)
-		_ = c.Respond(&tele.CallbackResponse{Text: "新增失敗"})
-		return show(c, card, withNote(card, writeFailure(err, "❌ 新增失敗，請稍後再試")))
+		return withNote(card, writeFailure(err, "❌ 新增失敗，請稍後再試")), nil, err
 	}
-
-	_ = c.Respond(&tele.CallbackResponse{Text: "新增成功！"})
 
 	var msg string
 	if split {
@@ -376,10 +378,121 @@ func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split boo
 
 	filed := filedReceipt(receipt.Trip, analysis.Currency, result)
 	if filed == nil {
-		return show(c, card, msg)
+		return msg, nil, nil
 	}
 	h.filed.Put(telegramUserID, receipt.ID, filed)
-	return show(c, card, msg, filedKeyboard(receipt.ID, filed))
+	return msg, filedKeyboard(receipt.ID, filed), nil
+}
+
+// fileBatch files whole every waiting receipt that needs no look, each on its
+// own card, one after another so TREK sees no burst. A receipt with no total or
+// a duplicate warning stays for the person to file by hand.
+func (h *Handler) fileBatch(c tele.Context) error {
+	userID := c.Sender().ID
+	receipts, left := h.receipts.TakeBatch(userID)
+	if len(receipts) == 0 {
+		return c.Respond(&tele.CallbackResponse{Text: "沒有可以直接記的收據，請一張張確認"})
+	}
+	// Telegram wants the tap answered within seconds; ten receipts take longer.
+	_ = c.Respond(&tele.CallbackResponse{Text: fmt.Sprintf("正在記下 %d 張…", len(receipts))})
+
+	var failed int
+	for _, receipt := range receipts {
+		h.dropReceiptPrompt(userID, receipt.ID)
+		msg, keyboard, err := h.fileOnCard(userID, receipt.Card, receipt, false)
+		if err != nil {
+			failed++
+		}
+		var opts []any
+		if keyboard != nil {
+			opts = append(opts, keyboard)
+		}
+		if showErr := show(c, receipt.Card, msg, opts...); showErr != nil {
+			slog.Warn("Failed to show a filed receipt", "error", showErr)
+		}
+	}
+
+	var notes []string
+	if failed > 0 {
+		notes = append(notes, fmt.Sprintf("❌ %d 張沒有記到，原因寫在各自的卡片上", failed))
+	}
+	if left > 0 {
+		notes = append(notes, fmt.Sprintf("⚠️ %d 張沒有合計或可能重複，還在等你一張張確認", left))
+	}
+	if len(notes) == 0 {
+		return nil
+	}
+	return c.Send(strings.Join(notes, "\n"))
+}
+
+// renderPending changes the receipt, if change is given, and draws its card.
+// The receipt is copied under the store's lock, so a second tap cannot change
+// it while it is drawn, and drawn outside it, where the count of waiting
+// receipts can be read.
+func (h *Handler) renderPending(userID int64, id string, change func(*PendingReceipt)) (string, *tele.ReplyMarkup, bool) {
+	var snapshot PendingReceipt
+	ok := h.receipts.Update(userID, id, func(r *PendingReceipt) {
+		if change != nil {
+			change(r)
+		}
+		analysis := *r.Analysis
+		snapshot, snapshot.Analysis = *r, &analysis
+	})
+	if !ok {
+		return "", nil, false
+	}
+	msg, keyboard := h.renderReceiptMessage(&snapshot, h.receipts.Count(userID))
+	return msg, keyboard, true
+}
+
+// showReceiptCard puts the receipt's card on status, or in a new message when
+// there is no status line or the edit is refused, and remembers which message
+// it is.
+func (h *Handler) showReceiptCard(c tele.Context, status *tele.Message, id string) error {
+	userID := c.Sender().ID
+	msg, keyboard, ok := h.renderPending(userID, id, nil)
+	if !ok {
+		return nil
+	}
+	card := status
+	if card != nil {
+		if _, err := c.Bot().Edit(card, msg, keyboard); err != nil && !messageUnchanged(err) {
+			slog.Warn("Failed to edit message; sending a new one", "error", err)
+			card = nil
+		}
+	}
+	if card == nil {
+		sent, err := c.Bot().Send(c.Recipient(), msg, keyboard)
+		if err != nil {
+			return err
+		}
+		card = sent
+	}
+	h.receipts.Update(userID, id, func(r *PendingReceipt) { r.Card = card })
+
+	// The first card was drawn alone, without 全部整筆記; the second to arrive
+	// brings it the button, so the batch can be filed from either.
+	if h.receipts.Count(userID) == 2 {
+		for _, other := range h.receipts.IDs(userID) {
+			if other != id {
+				h.redrawCard(c, other)
+			}
+		}
+	}
+	return nil
+}
+
+// redrawCard draws a waiting receipt's card again where it already stands.
+func (h *Handler) redrawCard(c tele.Context, id string) {
+	userID := c.Sender().ID
+	var card *tele.Message
+	msg, keyboard, ok := h.renderPending(userID, id, func(r *PendingReceipt) { card = r.Card })
+	if !ok || card == nil {
+		return
+	}
+	if _, err := c.Bot().Edit(card, msg, keyboard); err != nil && !messageUnchanged(err) {
+		slog.Warn("Failed to redraw a receipt card", "error", err)
+	}
 }
 
 func splitReceiptMessage(trip domain.Trip, analysis *domain.ReceiptAnalysis, result expense.ReceiptResult) string {

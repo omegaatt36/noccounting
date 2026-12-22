@@ -115,10 +115,9 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *analysis)
 	// The count above is checked before the photo is read; photos of one album
 	// pass it together, so the store has the last word.
-	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
+	id, ok := h.receipts.Add(c.Sender().ID, receipt)
+	if !ok {
 		return show(c, status, fmt.Sprintf("⚠️ 已有 %d 張收據待確認，這張沒有記下，請先處理後再傳", maxPendingReceipts))
 	}
-
-	msg, keyboard := h.renderReceiptMessage(receipt)
-	return show(c, status, msg, keyboard)
+	return h.showReceiptCard(c, status, id)
 }

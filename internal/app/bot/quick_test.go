@@ -45,12 +45,12 @@ func TestHandleText_ALineBecomesACardThatFilesIt(t *testing.T) {
 	h := newTestHandler(repo, nil)
 	api := &spyBotAPI{}
 
-	ctx := typeText(t, h, api, "拉麵 1200")
+	typeText(t, h, api, "拉麵 1200")
 
-	if len(ctx.sentMsgs) != 1 || !strings.HasPrefix(ctx.sentMsgs[0].(string), "📝 拉麵") {
-		t.Fatalf("sent %v, want the card for 拉麵", ctx.sentMsgs)
+	if len(api.sent) != 1 || !strings.HasPrefix(api.sent[0].(string), "📝 拉麵") {
+		t.Fatalf("sent %v, want the card for 拉麵", api.sent)
 	}
-	if strings.Contains(ctx.sentMsgs[0].(string), "讀不到收據日期") {
+	if strings.Contains(api.sent[0].(string), "讀不到收據日期") {
 		t.Error("a typed line was described as an unreadable receipt")
 	}
 	id := onlyPendingReceipt(t, h)

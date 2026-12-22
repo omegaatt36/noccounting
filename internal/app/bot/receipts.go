@@ -3,8 +3,11 @@ package bot
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"slices"
 	"sync"
 	"time"
+
+	tele "gopkg.in/telebot.v4"
 
 	"github.com/omegaatt36/noccounting/domain"
 )
@@ -30,6 +33,9 @@ type PendingReceipt struct {
 	// Duplicate says what the receipt may already have been filed or sent as,
 	// empty when nothing looks like it.
 	Duplicate string
+	// Card is the message showing the receipt, nil until it is shown, so a
+	// tap on another card's 全部整筆記 can turn it into what was filed.
+	Card *tele.Message
 }
 
 // PendingReceipts keeps each read receipt under an id of its own, which its
@@ -94,6 +100,37 @@ func (p *PendingReceipts) Take(userID int64, id string) *PendingReceipt {
 	}
 	delete(pending, id)
 	return receipt
+}
+
+// IDs lists the person's waiting receipts.
+func (p *PendingReceipts) IDs(userID int64) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ids := make([]string, 0, len(p.liveLocked(userID)))
+	for id := range p.liveLocked(userID) {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// TakeBatch removes and returns, oldest first, every waiting receipt of the
+// person that can be filed whole without a look: it has a total and nothing
+// warned that it may be a duplicate. left counts the receipts that stay.
+func (p *PendingReceipts) TakeBatch(userID int64) (taken []*PendingReceipt, left int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	pending := p.liveLocked(userID)
+	for id, receipt := range pending {
+		if receipt.Analysis.Total == 0 || receipt.Duplicate != "" {
+			left++
+			continue
+		}
+		taken = append(taken, receipt)
+		delete(pending, id)
+	}
+	slices.SortFunc(taken, func(a, b *PendingReceipt) int { return a.ReadAt.Compare(b.ReadAt) })
+	return taken, left
 }
 
 // Clear drops every receipt the person has waiting and returns how many there were.

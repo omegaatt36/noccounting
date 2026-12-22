@@ -160,6 +160,8 @@ type spyBotAPI struct {
 	edited []any
 	// markups are the keyboards passed to Edit, nil where an edit dropped the buttons.
 	markups []*tele.ReplyMarkup
+	// editedIDs are the messages each edit went to, in the order of edited.
+	editedIDs []int
 }
 
 func (m *spyBotAPI) Send(_ tele.Recipient, what any, _ ...any) (*tele.Message, error) {
@@ -172,8 +174,11 @@ func (m *spyBotAPI) File(_ *tele.File) (io.ReadCloser, error) {
 	return m.fileReader, m.fileErr
 }
 
-func (m *spyBotAPI) Edit(_ tele.Editable, what any, opts ...any) (*tele.Message, error) {
+func (m *spyBotAPI) Edit(target tele.Editable, what any, opts ...any) (*tele.Message, error) {
 	m.editCalls++
+	if msg, ok := target.(*tele.Message); ok {
+		m.editedIDs = append(m.editedIDs, msg.ID)
+	}
 	m.edited = append(m.edited, what)
 	var markup *tele.ReplyMarkup
 	for _, opt := range opts {
@@ -1199,7 +1204,7 @@ func TestRenderReceiptMessage_OffersOnlyWhatFilesTheRightAmount(t *testing.T) {
 			h := newTestHandler(&spyAccountingRepo{}, nil)
 			receipt := &PendingReceipt{ID: "r1", Trip: domain.Trip{Title: "Tokyo", Currency: domain.CurrencyTWD}, Analysis: tt.analysis, Day: time.Now()}
 
-			text, keyboard := h.renderReceiptMessage(receipt)
+			text, keyboard := h.renderReceiptMessage(receipt, 1)
 
 			var actions []string
 			for _, row := range keyboard.InlineKeyboard {
