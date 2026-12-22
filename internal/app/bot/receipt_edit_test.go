@@ -232,9 +232,10 @@ func TestReceiptCard_CancellingTheCardEndsItsPrompt(t *testing.T) {
 		t.Fatal("the total prompt outlived the card it was for")
 	}
 
-	ctx := typeText(t, h, api, "拉麵 1200")
-	if len(ctx.sentMsgs) != 1 || h.receipts.Count(testTelegramUserID) != 1 {
-		t.Errorf("sent %v with %d waiting, want the line read as a new expense card", ctx.sentMsgs, h.receipts.Count(testTelegramUserID))
+	before := len(api.sent)
+	typeText(t, h, api, "拉麵 1200")
+	if len(api.sent) != before+1 || h.receipts.Count(testTelegramUserID) != 1 {
+		t.Errorf("sent %v with %d waiting, want the line read as a new expense card", api.sent[before:], h.receipts.Count(testTelegramUserID))
 	}
 }
 

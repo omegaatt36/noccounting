@@ -152,9 +152,9 @@ func (h *Handler) handleQuickExpense(c tele.Context, line string) error {
 		DayChosen: true,
 	}
 	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *receipt.Analysis)
-	if _, ok := h.receipts.Add(c.Sender().ID, receipt); !ok {
+	id, ok := h.receipts.Add(c.Sender().ID, receipt)
+	if !ok {
 		return c.Send(fmt.Sprintf("⚠️ 已有 %d 筆待確認，請先記好或取消幾筆再傳\n/cancel 會全部取消", maxPendingReceipts))
 	}
-	text, keyboard := h.renderReceiptMessage(receipt)
-	return c.Send(text, keyboard)
+	return h.showReceiptCard(c, nil, id)
 }
