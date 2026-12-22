@@ -31,13 +31,21 @@ type Service struct {
 	repo            AccountingRepo
 	rateFetcher     ExchangeRateFetcher // optional
 	receiptAnalyzer ReceiptAnalyzer     // optional
+	// analyses holds one token per receipt being read; see maxConcurrentAnalyses.
+	analyses chan struct{}
 }
+
+// maxConcurrentAnalyses caps the receipts read at once. An album of ten photos
+// would otherwise send ten vision requests together, and a rate-limited model
+// endpoint answers some of them 429 more times than the analyzer retries.
+const maxConcurrentAnalyses = 3
 
 func NewService(repo AccountingRepo, rateFetcher ExchangeRateFetcher, receiptAnalyzer ReceiptAnalyzer) *Service {
 	return &Service{
 		repo:            repo,
 		rateFetcher:     rateFetcher,
 		receiptAnalyzer: receiptAnalyzer,
+		analyses:        make(chan struct{}, maxConcurrentAnalyses),
 	}
 }
 
@@ -402,6 +410,14 @@ func (s *Service) AnalyzeReceipt(ctx context.Context, imageData []byte) (*domain
 	if s.receiptAnalyzer == nil {
 		return nil, errors.New("receipt analyzer not available")
 	}
+	// A receipt waiting for its turn gives up with the caller, so a Mini App
+	// scan that timed out does not still take a slot later.
+	select {
+	case s.analyses <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting to read the receipt: %w", ctx.Err())
+	}
+	defer func() { <-s.analyses }()
 	return s.receiptAnalyzer.Analyze(ctx, imageData)
 }
 
