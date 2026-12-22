@@ -279,8 +279,17 @@ func (h *Handler) handleSummary(c tele.Context) error {
 }
 
 func (h *Handler) handleCancel(c tele.Context) error {
-	h.convManager.ClearState(c.Sender().ID)
-	if dropped := h.receipts.Clear(c.Sender().ID); dropped > 0 {
+	userID := c.Sender().ID
+	// While a value is being typed, /cancel leaves that prompt alone: the other
+	// receipts of an album stay, and a second /cancel drops them.
+	if state := h.convManager.GetState(userID); state != nil {
+		h.convManager.ClearState(userID)
+		if waiting := h.receipts.Count(userID); waiting > 0 {
+			return c.Send(fmt.Sprintf("❌ 已取消輸入，%d 張待確認的收據還在，可以繼續按卡片上的按鈕\n再傳一次 /cancel 會全部取消", waiting))
+		}
+		return c.Send("❌ 已取消操作")
+	}
+	if dropped := h.receipts.Clear(userID); dropped > 0 {
 		return c.Send(fmt.Sprintf("❌ 已取消操作，%d 張待確認的收據也一併取消", dropped))
 	}
 	return c.Send("❌ 已取消操作")
@@ -379,9 +388,13 @@ func (h *Handler) handleReceiptValue(c tele.Context, state *ConversationState, t
 			}
 			r.Analysis.Summary = text
 		case "total":
-			amount, ok := parseAmount(text)
+			// "¥1,200" and "1200円" are a total too; the card keeps its own currency.
+			amount, _, ok := parseAmountWord(text)
 			if !ok {
-				problem = "❌ 金額格式錯誤，請輸入大於 0 的金額："
+				problem = "❌ 金額格式錯誤，請輸入大於 0 的金額，或傳 /cancel 不改了："
+				if _, isExpense := parseQuickExpense(text); isExpense {
+					problem = "❌ 這看起來是另一筆消費。要改這張收據的合計，請只打金額；要另記一筆，請先傳 /cancel"
+				}
 				return
 			}
 			r.Analysis.Total = amount
@@ -543,12 +556,21 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 func show(c tele.Context, msg *tele.Message, what any, opts ...any) error {
 	if msg != nil {
 		_, err := c.Bot().Edit(msg, what, opts...)
-		if err == nil {
+		// An edit that changes nothing, such as a total typed again as it was,
+		// leaves the message as it should be; a new one would be a second card.
+		if err == nil || messageUnchanged(err) {
 			return nil
 		}
 		slog.Warn("Failed to edit message; sending a new one", "error", err)
 	}
 	return c.Send(what, opts...)
+}
+
+// messageUnchanged reports Telegram refusing an edit that would leave the message as it is.
+func messageUnchanged(err error) bool {
+	return errors.Is(err, tele.ErrSameMessageContent) ||
+		errors.Is(err, tele.ErrMessageNotModified) ||
+		strings.Contains(err.Error(), "message is not modified")
 }
 
 func (h *Handler) handleText(c tele.Context) error {
@@ -941,6 +963,7 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		if h.receipts.Take(userID, id) == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
+		h.dropReceiptPrompt(userID, id)
 		_ = c.Respond(&tele.CallbackResponse{Text: "已取消"})
 		return show(c, c.Message(), withNote(c.Message(), "❌ 已取消這張收據"))
 
@@ -972,10 +995,20 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		if receipt == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
+		h.dropReceiptPrompt(userID, id)
 		return h.fileReceipt(c, receipt, action == "split")
 	}
 
 	return c.Respond(&tele.CallbackResponse{Text: "未知操作"})
+}
+
+// dropReceiptPrompt ends a typed-value prompt for a receipt that was just
+// cancelled or filed, so the next line the person types is read as itself and
+// not as a value for a card that is gone. A prompt for another card stays.
+func (h *Handler) dropReceiptPrompt(userID int64, id string) {
+	h.convManager.Take(userID, func(state *ConversationState) bool {
+		return state.Step == StepReceiptValue && state.ReceiptID == id
+	})
 }
 
 func nextPaymentMethod(current domain.PaymentMethod) domain.PaymentMethod {
@@ -1106,6 +1139,11 @@ func (h *Handler) handleFiledCallback(c tele.Context, data string) error {
 	card := c.Message()
 
 	expired := func() error {
+		// A second tap on undo while the first is running, or after it, finds
+		// the receipt taken; it says so and leaves the card to the first tap.
+		if h.filed.Undone(userID, id) {
+			return c.Respond(&tele.CallbackResponse{Text: "這張已經撤銷了"})
+		}
 		_ = c.Respond(&tele.CallbackResponse{Text: "已超過可撤銷的時間，請用 /edit"})
 		if card != nil {
 			_, _ = c.Bot().Edit(card, card.Text)
