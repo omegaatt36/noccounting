@@ -102,12 +102,24 @@ function failureMessage(status: number): string {
 // A phone photo is several megabytes, far more than the receipt needs, and its
 // orientation may sit in metadata the server does not read. Drawing it onto a
 // canvas applies that orientation and shrinks it, by its shorter side so a long
-// receipt keeps its width. Whatever cannot be decoded goes up as it is.
+// receipt keeps its width.
 const RECEIPT_SHORT_EDGE = 1600;
 const RECEIPT_LONG_EDGE = 4096;
 const RECEIPT_QUALITY = 0.85;
 
-export async function shrinkReceipt(file: File): Promise<Blob> {
+// Formats the server and the model read as they are, so a file the browser
+// cannot draw may still go up untouched when it is one of these.
+const READABLE_RECEIPT_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+// UNREADABLE_RECEIPT is what a person is told when the browser cannot open
+// their photo, as with an iPhone's HEIC in a desktop browser.
+export const UNREADABLE_RECEIPT = "這個瀏覽器打不開這種照片格式（例如 iPhone 的 HEIC），請改選 JPEG 或 PNG 的照片";
+
+// shrinkReceipt answers null for a photo the browser cannot decode and that
+// nothing downstream could read either: stored as it is, it would show as a
+// broken picture and the model could not scan it.
+export async function shrinkReceipt(file: File): Promise<Blob | null> {
+  const asIs = READABLE_RECEIPT_TYPES.includes(file.type) ? file : null;
   try {
     const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
     const scale = Math.min(
@@ -124,9 +136,9 @@ export async function shrinkReceipt(file: File): Promise<Blob> {
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", RECEIPT_QUALITY),
     );
-    return blob ?? file;
+    return blob ?? asIs;
   } catch {
-    return file;
+    return asIs;
   }
 }
 
@@ -152,8 +164,14 @@ function setupReceiptUpload(ctx: TelegramContext): void {
     haptic(ctx, "impact", "medium");
 
     try {
+      const receipt = await shrinkReceipt(file);
+      if (!receipt) {
+        showToast("無法讀取照片", UNREADABLE_RECEIPT);
+        haptic(ctx, "notification", "error");
+        return;
+      }
       const formData = new FormData();
-      formData.append("receipt", await shrinkReceipt(file), "receipt.jpg");
+      formData.append("receipt", receipt, "receipt.jpg");
       if (ctx.initData) {
         formData.append("init_data", ctx.initData);
       }
