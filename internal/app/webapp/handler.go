@@ -12,6 +12,7 @@ import (
 
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components"
+	"github.com/omegaatt36/noccounting/internal/app/webapp/components/utils"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 	"github.com/omegaatt36/noccounting/internal/service/trip"
 	"github.com/omegaatt36/noccounting/internal/service/user"
@@ -149,6 +150,17 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 	sub, _ := fs.Sub(staticFiles, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(sub))))
+	// The page asks for its assets under the version of this process. The modules
+	// import each other by relative path, so every one of them gets a new URL on
+	// a deploy, which a query string on the entry module alone does not do.
+	mux.HandleFunc("GET /static/build/{version}/{file...}", func(w http.ResponseWriter, r *http.Request) {
+		// Another version's URL is answered during a rollout, but not kept, or a
+		// proxy could hold these files under a URL a newer process will use.
+		if r.PathValue("version") != utils.ScriptVersion {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		http.ServeFileFS(w, r, sub, r.PathValue("file"))
+	})
 }
 
 func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
