@@ -148,10 +148,11 @@ templ ExpenseForm() {
 			}
 			<input type="hidden" name="category" id="category-input" value={ string(domain.CategoryFood) }/>
 			@tabs.Tabs(tabs.Props{ID: "category-tabs", DefaultValue: string(domain.CategoryFood)}) {
-				@tabs.List(tabs.ListProps{Class: "grid grid-cols-3 gap-1.5 w-full h-auto", Attributes: templ.Attributes{"aria-label": "分類"}}) {
+				@tabs.List(tabs.ListProps{Class: "grid grid-cols-3 gap-1.5 w-full h-auto group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "分類"}}) {
 					for _, category := range domain.CategoryValues()[:5] {
 						@tabs.Trigger(tabs.TriggerProps{
 							Value:      string(category),
+							Class:      "h-8",
 							Attributes: templ.Attributes{"data-category-label": format.CategoryLabel(category)},
 						}) {
 							{ format.Category(category) }
@@ -170,6 +171,7 @@ templ ExpenseForm() {
 						for _, category := range domain.CategoryValues()[5:] {
 							@tabs.Trigger(tabs.TriggerProps{
 								Value:      string(category),
+								Class:      "h-8",
 								Attributes: templ.Attributes{"data-category-label": format.CategoryLabel(category)},
 							}) {
 								{ format.Category(category) }
@@ -229,9 +231,9 @@ templ ExpenseForm() {
 			}
 			<input type="hidden" name="method" id="method-input" value={ string(domain.PaymentMethodCash) }/>
 			@tabs.Tabs(tabs.Props{ID: "method-tabs", DefaultValue: string(domain.PaymentMethodCash)}) {
-				@tabs.List(tabs.ListProps{Class: "grid grid-cols-2 gap-1.5 w-full h-auto", Attributes: templ.Attributes{"aria-label": "付款方式"}}) {
+				@tabs.List(tabs.ListProps{Class: "grid grid-cols-2 gap-1.5 w-full h-auto group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "付款方式"}}) {
 					for _, method := range domain.PaymentMethodValues() {
-						@tabs.Trigger(tabs.TriggerProps{Value: string(method)}) {
+						@tabs.Trigger(tabs.TriggerProps{Value: string(method), Class: "h-8"}) {
 							{ format.PaymentEmoji(method) } { format.PaymentLabel(method) }
 						}
 					}
