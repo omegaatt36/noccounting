@@ -195,6 +195,32 @@ func (a *browserApp) expenseAt(i int) domain.Expense {
 	return a.repo.expenses[i]
 }
 
+// The category and payment choices wrap into rows, and the box around them has
+// to grow with them or the next field is drawn over the second row.
+func TestBrowserWrappedChoicesStayInTheirList(t *testing.T) {
+	app := newBrowserApp(t, appOptions{})
+	app.open()
+	app.waitReady()
+
+	contained := func(tabsID string) string {
+		return fmt.Sprintf(`(() => {
+			const list = document.querySelector("#%s [data-slot=tabs-list]");
+			const bottom = list.getBoundingClientRect().bottom;
+			return [...list.querySelectorAll("button")].every((b) => b.getBoundingClientRect().bottom <= bottom + 0.5);
+		})()`, tabsID)
+	}
+	assert.True(t, app.flag(contained("category-tabs")))
+	assert.True(t, app.flag(contained("method-tabs")))
+	app.click("#more-categories-btn")
+	assert.True(t, app.flag(contained("category-tabs")), "with every category showing")
+
+	assert.True(t, app.flag(`performance.getEntriesByType("resource")
+		.filter((entry) => entry.name.includes("/static/") && !entry.name.includes("shadcn-templ"))
+		.every((entry) => entry.name.includes("/static/build/"))`), "no asset is asked for by an address that outlives a deploy")
+
+	app.requireNoProblems()
+}
+
 func TestBrowserEnforcesContentSecurityPolicy(t *testing.T) {
 	app := newBrowserApp(t, appOptions{})
 	app.open()
