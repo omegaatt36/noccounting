@@ -1,4 +1,5 @@
-import { refreshAssignOffer, resetAssign } from "./assign.js";
+import { refreshLines, resetLines } from "./assign.js";
+import { refreshOverview, showScanPhoto } from "./overview.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -15,7 +16,7 @@ export function setMoreCategoriesExpanded(expanded: boolean): void {
   if (!box || !btn) return;
   box.classList.toggle("hidden", !expanded);
   btn.setAttribute("aria-expanded", String(expanded));
-  btn.textContent = expanded ? "收起分類 ▴" : "更多分類 ▾";
+  btn.textContent = expanded ? "收起 ▴" : "更多 ▾";
 }
 
 // Clicks the tab for a value and says whether there was one: a value saved by
@@ -51,6 +52,7 @@ export function setDate(value: string): void {
   yesterday.setDate(yesterday.getDate() - 1);
   markChip($("date-today-btn"), value === formatDate(new Date()));
   markChip($("date-yesterday-btn"), value === formatDate(yesterday));
+  refreshOverview();
 }
 
 export function editingId(): string {
@@ -81,7 +83,8 @@ export function clearFields(): void {
   if (receiptToken) receiptToken.value = "";
   if (receiptItems) receiptItems.value = "";
   offerSplit(0);
-  resetAssign();
+  void showScanPhoto(null);
+  resetLines();
   renewRequestId();
 
   const display = $("numpad-display");
@@ -108,7 +111,8 @@ export function offerSplit(lines: number, note = ""): void {
   const show = lines >= 2;
   row?.classList.toggle("hidden", !show);
   if (toggle && !show) toggle.checked = false;
-  if (label && show) label.textContent = `拆開記：${lines} 項各記一筆`;
+  if (label && show) label.textContent = `拆成 ${lines} 筆分開記`;
+  if (toggle) toggle.dataset.lines = String(lines);
   if (noteEl) {
     noteEl.textContent = show ? "" : note;
     noteEl.classList.toggle("hidden", show || note === "");
@@ -124,13 +128,13 @@ export function splitOffer(items: unknown, total: unknown): { lines: number; not
     .filter((price) => price > 0);
   const sum = prices.reduce((a, b) => a + b, 0);
   if (sum > total) {
-    return { lines: 0, note: `品項加總 ${sum.toLocaleString()} 比合計多，可能有折扣沒算進去，只能整筆記` };
+    return { lines: 0, note: `品項加總 ${sum.toLocaleString()} 比合計多，可能有折扣沒算進去，所以不能拆成多筆記` };
   }
   return { lines: sum > 0 ? prices.length : 0, note: "" };
 }
 
 // refreshSplitOffer checks the scanned lines against the total in the form now,
-// so a total changed after the scan shows or hides 拆開記 and 逐項分攤 to match.
+// so a total changed after the scan shows or hides 拆開記 and the lines to match.
 export function refreshSplitOffer(): void {
   const raw = ($("receipt-items") as HTMLInputElement | null)?.value ?? "";
   let items: unknown = null;
@@ -142,5 +146,5 @@ export function refreshSplitOffer(): void {
   const total = Number(($("price") as HTMLInputElement | null)?.value || "0");
   const offer = splitOffer(items, total);
   offerSplit(offer.lines, offer.note);
-  refreshAssignOffer();
+  refreshLines();
 }

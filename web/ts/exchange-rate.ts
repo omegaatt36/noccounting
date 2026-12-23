@@ -1,6 +1,7 @@
 import { apiUrl, symbol, tripCurrency } from "./api.js";
 import type { TelegramContext } from "./telegram.js";
 import { STORAGE_KEYS } from "./storage.js";
+import { refreshOverview } from "./overview.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -22,9 +23,12 @@ export function updateExchangeRateVisibility(): void {
   const foreign = base !== "" && currentCurrency() !== base;
   section.style.maxHeight = foreign ? "120px" : "0";
   section.style.opacity = foreign ? "1" : "0";
+  // Folded away it must not leave the space between two fields behind.
+  section.style.marginBlockEnd = foreign ? "" : "0";
 
   const label = section.querySelector("label");
   if (label && foreign) label.textContent = `1 ${currentCurrency()} =`;
+  refreshOverview();
 }
 
 function loadCachedRate(): void {
@@ -101,5 +105,6 @@ async function requestExchangeRate(ctx: TelegramContext): Promise<void> {
     btn.disabled = false;
     btn.querySelector(".fetch-text")?.classList.remove("hidden");
     btn.querySelector(".fetch-loading")?.classList.add("hidden");
+    refreshOverview();
   }
 }

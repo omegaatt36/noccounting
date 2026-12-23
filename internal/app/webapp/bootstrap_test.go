@@ -36,7 +36,7 @@ func TestHandleBootstrap_OffersEverythingThePageDrawsFrom(t *testing.T) {
 	if got.Current != tokyoTrip.ID {
 		t.Errorf("current = %d, want the default, the first of two undated trips", got.Current)
 	}
-	if len(got.Users) != 1 || got.Users[0].Nickname != "John" || got.Users[0].TelegramID != 123456789 {
+	if len(got.Users) != 1 || got.Users[0].Nickname != "John" || got.Users[0].TelegramID != 123456789 || got.Users[0].MemberID != "8" {
 		t.Errorf("users = %+v, want the user mapping", got.Users)
 	}
 	want := []MemberInfo{{ID: "3", Name: "owner-trek"}, {ID: "8", Name: "John"}}

@@ -18,7 +18,8 @@ import {
   setDate,
   setMoreCategoriesExpanded,
 } from "./fields.js";
-import { resetAssign, setupAssign } from "./assign.js";
+import { resetLines, setupLines } from "./assign.js";
+import { setDetailsOpen, setupOverview, showScanPhoto } from "./overview.js";
 import { setupCameraButton } from "./camera.js";
 
 const $ = (id: string) => document.getElementById(id);
@@ -70,6 +71,7 @@ function validateParticipants(): boolean {
   const boxes = document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]');
   const ok = boxes.length === 0 || Array.from(boxes).some((box) => box.checked);
   document.getElementById("participants-error")?.classList.toggle("hidden", ok);
+  if (!ok) setDetailsOpen(true);
   return ok;
 }
 
@@ -148,9 +150,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
   const receiptFileInput = document.getElementById(
     "receipt-file-input",
   ) as HTMLInputElement | null;
-  const receiptIndicator = document.getElementById(
-    "receipt-scanning-indicator",
-  );
+  const scanStatus = document.getElementById("scan-status");
 
   if (!receiptFileInput) return;
 
@@ -159,7 +159,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
   document.getElementById("price")?.addEventListener("input", refreshSplitOffer);
 
   const scan = async (file: File): Promise<void> => {
-    receiptIndicator?.classList.remove("hidden");
+    scanStatus?.classList.replace("hidden", "flex");
     haptic(ctx, "impact", "medium");
 
     try {
@@ -214,8 +214,10 @@ function setupReceiptUpload(ctx: TelegramContext): void {
             ? JSON.stringify(data.receipt_items)
             : "";
       }
+      void showScanPhoto(receipt);
+      setDetailsOpen(false);
+      resetLines();
       refreshSplitOffer();
-      resetAssign();
 
       if (data.currency) {
         selectTab("currency-tabs", data.currency);
@@ -241,7 +243,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
       showToast("上傳失敗", "上傳收據失敗，請稍後再試");
       haptic(ctx, "notification", "error");
     } finally {
-      receiptIndicator?.classList.add("hidden");
+      scanStatus?.classList.replace("flex", "hidden");
       receiptFileInput.value = "";
     }
   };
@@ -255,7 +257,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
 
 export function setupEventListeners(ctx: TelegramContext): void {
   setupReceiptUpload(ctx);
-  setupAssign();
+  setupLines();
   setupChoiceGroups();
 
   const todayBtn = document.getElementById("date-today-btn");
@@ -274,6 +276,8 @@ export function setupEventListeners(ctx: TelegramContext): void {
     setDate(formatDate(yesterday));
     haptic(ctx, "impact", "light");
   });
+
+  dateInput?.addEventListener("change", () => setDate(dateInput.value));
 
   if (dateInput && !dateInput.value) {
     setDate(formatDate(new Date()));
@@ -412,4 +416,5 @@ export function setupEventListeners(ctx: TelegramContext): void {
       }
     }) as EventListener);
   }
+  setupOverview(ctx);
 }

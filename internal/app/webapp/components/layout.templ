@@ -96,11 +96,7 @@ templ Page(devMode bool) {
 					></select>
 				</div>
 				<div id="view-form">
-					@card.Card(card.Props{}) {
-						@card.Content(card.ContentProps{}) {
-							@ExpenseForm()
-						}
-					}
+					@ExpenseForm()
 				</div>
 				<div id="view-list" class="hidden">
 					@card.Card(card.Props{}) {

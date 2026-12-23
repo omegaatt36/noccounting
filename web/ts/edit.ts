@@ -3,7 +3,8 @@ import { setupCameraButton } from "./camera.js";
 import { updateExchangeRateVisibility } from "./exchange-rate.js";
 import { clearFields, editingId, selectTab, setDate, formatDate } from "./fields.js";
 import { restoreDefaults } from "./storage.js";
-import { confirmAction, haptic, setMainButtonText } from "./telegram.js";
+import { refreshOverview } from "./overview.js";
+import { confirmAction, haptic } from "./telegram.js";
 import type { TelegramContext } from "./telegram.js";
 import { showToast } from "./toast.js";
 import { switchView } from "./navigation.js";
@@ -29,19 +30,14 @@ interface EditData {
 // for them, and posts nothing, which keeps them as they are.
 const ORIGINAL_PAYER = "original-payer";
 
-function setEditMode(editing: boolean, ctx: TelegramContext): void {
+function setEditMode(editing: boolean): void {
   const title = editing ? "編輯消費" : "新增消費";
-  const label = editing ? "儲存變更" : "新增消費";
-  const set = (id: string, text: string) => {
-    const el = $(id);
-    if (el) el.textContent = text;
-  };
-  set("form-title", title);
-  set("submit-label", label);
-  setMainButtonText(ctx, label);
+  const heading = $("form-title");
+  if (heading) heading.textContent = title;
   $("edit-bar")?.classList.toggle("hidden", !editing);
   $("receipt-row")?.classList.toggle("hidden", editing);
   $("receipt-edit-row")?.classList.toggle("hidden", !editing);
+  refreshOverview();
 }
 
 // showReceipt loads the expense's receipt photo through the server, which
@@ -151,7 +147,7 @@ function fill(data: EditData): void {
 
 function enterEdit(ctx: TelegramContext, data: EditData): void {
   fill(data);
-  setEditMode(true, ctx);
+  setEditMode(true);
   showReceipt(ctx, data.id, data.has_receipt);
   switchView("form");
 }
@@ -160,7 +156,7 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
   const id = $("expense-id") as HTMLInputElement | null;
   if (id) id.value = "";
   clearFields();
-  setEditMode(false, ctx);
+  setEditMode(false);
   showReceipt(ctx, "", false);
 
   const rate = $("exchange-rate-input") as HTMLInputElement | null;
