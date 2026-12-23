@@ -15,6 +15,8 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 )
 
+const splitLockedText = "這筆是每個人各自的金額，金額請到 TREK 修改"
+
 func (h *Handler) handleEdit(c tele.Context) error {
 	current, ok := h.currentTrip(c)
 	if !ok {
@@ -87,11 +89,15 @@ func (h *Handler) handleEditSelectCallback(c tele.Context, data string) error {
 	_ = c.Respond(&tele.CallbackResponse{Text: "已選擇"})
 
 	keyboard := &tele.ReplyMarkup{}
+	first := keyboard.Row(keyboard.Data("📝 名稱", "edit_field", "name"))
+	locked := ""
+	if targetExpense.SplitLocked {
+		locked = "\n\n🔒 " + splitLockedText
+	} else {
+		first = append(first, keyboard.Data("💰 金額", "edit_field", "price"))
+	}
 	keyboard.Inline(
-		keyboard.Row(
-			keyboard.Data("📝 名稱", "edit_field", "name"),
-			keyboard.Data("💰 金額", "edit_field", "price"),
-		),
+		first,
 		keyboard.Row(
 			keyboard.Data("📂 分類", "edit_field", "category"),
 			keyboard.Data("💳 付款方式", "edit_field", "method"),
@@ -110,10 +116,10 @@ func (h *Handler) handleEditSelectCallback(c tele.Context, data string) error {
 💰 金額: %s%s
 📂 分類: %s
 💳 付款: %s
-📅 日期: %s
+📅 日期: %s%s
 
 請選擇要修改的欄位：`, tripLine(current), exp.Name, format.Money(exp.Currency, exp.PriceDecimal()), convertedSuffix(current, exp),
-		format.Category(exp.Category), format.PaymentLabel(exp.Method), exp.ShoppedAt.Format("2006/01/02"))
+		format.Category(exp.Category), format.PaymentLabel(exp.Method), exp.ShoppedAt.Format("2006/01/02"), locked)
 
 	return c.Send(msg, keyboard)
 }
@@ -142,6 +148,10 @@ func (h *Handler) handleEditFieldCallback(c tele.Context, state *ConversationSta
 
 	if state == nil || state.EditingExpense == nil {
 		return c.Respond(&tele.CallbackResponse{Text: "會話已過期，請重新開始"})
+	}
+
+	if field == "price" && state.EditingExpense.SplitLocked {
+		return c.Respond(&tele.CallbackResponse{Text: splitLockedText})
 	}
 
 	state.EditField = field
@@ -193,7 +203,7 @@ func (h *Handler) saveEdit(c tele.Context, state *ConversationState, failure str
 	exp := state.EditingExpense
 	if err := h.expenseService.UpdateExpense(ctx, state.Trip, exp); err != nil {
 		if errors.Is(err, domain.ErrUnsupportedSplit) {
-			return c.Send("這筆消費使用自訂分攤，請到 TREK 修改")
+			return c.Send(splitLockedText)
 		}
 		slog.Error("Failed to update expense", "error", err)
 		if c.Callback() != nil {

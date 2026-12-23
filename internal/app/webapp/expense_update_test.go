@@ -2,6 +2,7 @@ package webapp
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,48 @@ func TestHandleUpdateExpense_KeepsWhatTheFormHasNoFieldFor(t *testing.T) {
 	}
 	if got.ExchangeRate.String() != "0.22" {
 		t.Errorf("rate = %s, want the one the form carries", got.ExchangeRate)
+	}
+}
+
+func TestHandleUpdateExpense_ALockedSplitKeepsWhatTheFormDoesNotPost(t *testing.T) {
+	stored := storedExpense()
+	stored.SplitLocked = true
+	repo := &stubAccountingRepo{expenses: []domain.Expense{stored}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	form := expenseForm(map[string]string{"expense_id": "7", "name": "tsukemen", "price": "1000", "currency": "JPY"})
+	form.Del("exchange_rate")
+	form.Del("participants")
+	put(t, handler.handleUpdateExpense, "/api/expense", form)
+
+	if len(repo.updated) != 1 {
+		t.Fatalf("updates = %d, want 1", len(repo.updated))
+	}
+	got := repo.updated[0]
+	if got.Name != "tsukemen" || !got.SplitLocked {
+		t.Errorf("updated = %+v, want the new name on a split still marked locked", got)
+	}
+	if !got.ExchangeRate.Equal(stored.ExchangeRate) || got.PaidByID != "3" || !slices.Equal(got.ParticipantIDs, []string{"3", "8"}) {
+		t.Errorf("updated = %+v, want the stored rate, payer and people", got)
+	}
+}
+
+func TestHandleUpdateExpense_ALockedSplitPassesOnWhatIsPosted(t *testing.T) {
+	stored := storedExpense()
+	stored.SplitLocked = true
+	repo := &stubAccountingRepo{expenses: []domain.Expense{stored}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	form := expenseForm(map[string]string{"expense_id": "7", "price": "1300", "currency": "JPY", "exchange_rate": "0.3"})
+	form["participants"] = []string{"8"}
+	put(t, handler.handleUpdateExpense, "/api/expense", form)
+
+	if len(repo.updated) != 1 {
+		t.Fatalf("updates = %d, want 1", len(repo.updated))
+	}
+	got := repo.updated[0]
+	if got.Price != 1300 || got.ExchangeRate.String() != "0.3" || !slices.Equal(got.ParticipantIDs, []string{"8"}) {
+		t.Errorf("updated = %+v, want the posted changes handed on for the backend to refuse", got)
 	}
 }
 

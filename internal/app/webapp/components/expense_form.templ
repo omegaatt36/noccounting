@@ -49,6 +49,9 @@ templ ExpenseForm() {
 					刪除
 				</button>
 			</div>
+			<p id="split-lock-note" role="status" class="hidden mt-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
+				🔒 這筆是每個人各自的金額，這裡可以改名稱、分類、付款方式和日期。金額、付款人和分攤請到 TREK 修改。
+			</p>
 		</div>
 		<h1 id="form-title" class="sr-only">新增消費</h1>
 		<div id="scan-status" role="status" class="hidden items-center gap-1.5 text-sm text-primary font-medium animate-pulse">
@@ -88,7 +91,7 @@ templ ExpenseForm() {
 			<div class="min-w-0 flex-1 space-y-2">
 				<div id="amount-row" class="flex items-center justify-between gap-2">
 					// The field holds the bare number the form posts; the text over it is what people read.
-					<div class="relative min-w-0 flex-1">
+					<div data-split-lock class="relative min-w-0 flex-1 inert:opacity-50">
 						<label for="price" class="sr-only">金額</label>
 						<input
 							type="text"
@@ -107,7 +110,7 @@ templ ExpenseForm() {
 							<span id="price-digits" class="text-4xl text-muted-foreground group-data-receipt/form:text-3xl">0</span>
 						</span>
 					</div>
-					<div id="currency-block" class="flex shrink-0 items-center justify-between">
+					<div id="currency-block" data-split-lock class="flex shrink-0 items-center justify-between inert:opacity-50">
 						<span class="hidden text-sm font-medium group-data-receipt/form:inline">幣別</span>
 						<input type="hidden" name="currency" id="currency-input" value="JPY"/>
 						@tabs.Tabs(tabs.Props{ID: "currency-tabs", DefaultValue: "JPY"}) {
@@ -139,7 +142,7 @@ templ ExpenseForm() {
 			</div>
 		</div>
 		<div id="exchange-rate-section" class="overflow-hidden transition-all duration-300 ease-in-out" style="max-height: 0; opacity: 0">
-			<div class="flex items-center gap-2 p-1">
+			<div data-split-lock class="flex items-center gap-2 p-1 inert:opacity-50">
 				<label for="exchange-rate-input" class="text-sm whitespace-nowrap text-muted-foreground">匯率</label>
 				@input.Input(input.Props{
 					ID:   "exchange-rate-input",
@@ -227,7 +230,7 @@ templ ExpenseForm() {
 					}
 				}
 			</div>
-			<div class="flex items-center justify-between gap-3">
+			<div data-split-lock class="flex items-center justify-between gap-3 inert:opacity-50">
 				@label.Label(label.Props{For: "paid-by-select", Class: "shrink-0"}) {
 					付款人
 				}
@@ -264,10 +267,10 @@ templ ExpenseForm() {
 					Class: "ml-auto block h-11 w-48",
 				})
 			</div>
-			<div>
+			<div data-split-lock class="inert:opacity-50">
 				<div class="flex items-center justify-between gap-3">
 					@label.Label(label.Props{Class: "shrink-0"}) {
-						平分給
+						<span id="participants-label">平分給</span>
 					}
 					<div id="participants" role="group" aria-label="分攤的人" aria-describedby="participants-error" class="flex flex-wrap justify-end gap-1.5"></div>
 				</div>

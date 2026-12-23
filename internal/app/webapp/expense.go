@@ -492,10 +492,16 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 	expense.Name = fields.name
 	expense.Price = fields.price
 	expense.Currency = fields.currency
-	expense.ExchangeRate = fields.exchangeRate
 	expense.Category = fields.category
 	expense.Method = fields.method
-	expense.ParticipantIDs = fields.participants
+	// The form does not post the rate and the people of a locked split, which
+	// then stay as stored; anything posted is for the backend to compare.
+	if !expense.SplitLocked || !fields.exchangeRate.IsZero() {
+		expense.ExchangeRate = fields.exchangeRate
+	}
+	if !expense.SplitLocked || len(fields.participants) > 0 {
+		expense.ParticipantIDs = fields.participants
+	}
 	if paidBy != "" {
 		expense.PaidByID = paidBy
 	}
@@ -509,7 +515,7 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, domain.ErrNotOnTrip):
 			fail("付款人或分攤的人不在這趟旅行裡")
 		case errors.Is(err, domain.ErrUnsupportedSplit):
-			fail("這筆消費使用自訂分攤，請到 TREK 修改")
+			fail("這筆是每個人各自的金額，金額、付款人和分攤請到 TREK 修改")
 		default:
 			fail("儲存失敗，請稍後再試")
 		}

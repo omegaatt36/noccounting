@@ -22,6 +22,7 @@ interface EditData {
   method: string;
   paid_by: string;
   participants: string[];
+  split_locked: boolean;
   shopped_at: string;
   has_receipt: boolean;
 }
@@ -38,6 +39,23 @@ function setEditMode(editing: boolean): void {
   $("receipt-row")?.classList.toggle("hidden", editing);
   $("receipt-edit-row")?.classList.toggle("hidden", !editing);
   refreshOverview();
+}
+
+// lockSplit keeps the fields that each person's own amount hangs on from being
+// changed. The rate, the payer and the people are not posted either: a payer or
+// a person with no entry on this page would otherwise read as taken off.
+function lockSplit(locked: boolean): void {
+  $("split-lock-note")?.classList.toggle("hidden", !locked);
+  for (const block of document.querySelectorAll<HTMLElement>("#expense-form [data-split-lock]")) {
+    block.inert = locked;
+  }
+  for (const field of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
+    '#exchange-rate-input, #paid-by-select, #participants input[name="participants"]',
+  )) {
+    field.disabled = locked;
+  }
+  const label = $("participants-label");
+  if (label) label.textContent = locked ? "分攤的人" : "平分給";
 }
 
 // showReceipt loads the expense's receipt photo through the server, which
@@ -147,6 +165,7 @@ function fill(data: EditData): void {
 
 function enterEdit(ctx: TelegramContext, data: EditData): void {
   fill(data);
+  lockSplit(data.split_locked);
   setEditMode(true);
   showReceipt(ctx, data.id, data.has_receipt);
   switchView("form");
@@ -156,6 +175,7 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
   const id = $("expense-id") as HTMLInputElement | null;
   if (id) id.value = "";
   clearFields();
+  lockSplit(false);
   setEditMode(false);
   showReceipt(ctx, "", false);
 
