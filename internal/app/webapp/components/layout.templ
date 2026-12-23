@@ -11,6 +11,11 @@ import (
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components/utils"
 )
 
+// assetURL names a static file under this process's version; see the route in handler.go.
+func assetURL(name string) string {
+	return "/static/build/" + utils.ScriptVersion + "/" + name
+}
+
 templ Page(devMode bool) {
 	<!DOCTYPE html>
 	<html lang="zh-TW" data-theme="dark">
@@ -20,10 +25,10 @@ templ Page(devMode bool) {
 			<title>旅行記帳</title>
 			<link rel="icon" href="data:,"/>
 			<meta name="htmx-config" content={ `{"noSwap":[204,304,"4xx","5xx"]}` }/>
-			<link rel="stylesheet" href={ "/static/output.css?v=" + utils.ScriptVersion }/>
+			<link rel="stylesheet" href={ assetURL("output.css") }/>
 			<script src="https://telegram.org/js/telegram-web-app.js"></script>
-			<script src={ "/static/theme.js?v=" + utils.ScriptVersion }></script>
-			<script src={ "/static/htmx.min.js?v=" + utils.ScriptVersion }></script>
+			<script src={ assetURL("theme.js") }></script>
+			<script src={ assetURL("htmx.min.js") }></script>
 			@ui.Scripts()
 		</head>
 		<body class="font-sans min-h-screen bg-background text-foreground">
@@ -130,5 +135,5 @@ templ initScript(devMode bool) {
 	if devMode {
 		<div id="dev-mode-flag" data-enabled="true" style="display:none;"></div>
 	}
-	<script type="module" src={ "/static/app.js?v=" + utils.ScriptVersion }></script>
+	<script type="module" src={ assetURL("app.js") }></script>
 }
