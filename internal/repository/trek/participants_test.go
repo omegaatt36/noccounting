@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/repository/trek"
 )
@@ -104,29 +106,153 @@ func TestUpdateExpense_KeepsTheCategoryTheListingRead(t *testing.T) {
 	}
 }
 
-func TestUpdateExpense_RejectsCustomSplitBeforeWriting(t *testing.T) {
-	stub := newCreateStub(t)
-	stub.listing = listingOf(t, map[string]any{
-		"id": 42,
-		"members": []any{
-			map[string]any{"user_id": 3, "amount": 900},
-			map[string]any{"user_id": 8, "amount": 300},
-		},
-	})
-	repo := stub.repo(t, domain.CurrencyTWD, nil)
-
+// readForEdit is the one listed expense, read the way both apps read what they edit.
+func readForEdit(t *testing.T, repo *tripRepoFixture) domain.Expense {
+	t.Helper()
 	read, err := repo.QueryExpenses(context.Background())
 	if err != nil {
 		t.Fatalf("QueryExpenses() error = %v", err)
 	}
-	expense := oneExpense(t, read)
+	return oneExpense(t, read)
+}
+
+func member(id int64, amount any) map[string]any {
+	return map[string]any{"user_id": id, "amount": amount}
+}
+
+func TestQueryExpenses_TellsWhichSplitsAreLocked(t *testing.T) {
+	tests := []struct {
+		name    string
+		members []any
+		locked  bool
+		people  []string
+	}{
+		{"shared equally", []any{member(3, nil), member(8, nil)}, false, []string{"3", "8"}},
+		{"one person's whole amount", []any{member(8, 1200)}, false, []string{"8"}},
+		{"every receipt line given to one person", []any{member(3, 0), member(8, 1200)}, false, []string{"8"}},
+		{"an amount each", []any{member(3, 900), member(8, 300)}, true, []string{"3", "8"}},
+		{"one person's amount short of the total", []any{member(8, 300)}, true, []string{"8"}},
+		{"an amount for only some", []any{member(3, nil), member(8, 1200)}, true, []string{"3", "8"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			stub.listing = listingOf(t, map[string]any{"id": 42, "total_price": 1200, "members": tt.members})
+
+			got := readForEdit(t, stub.repo(t, domain.CurrencyTWD, nil))
+
+			if got.SplitLocked != tt.locked {
+				t.Errorf("SplitLocked = %t, want %t", got.SplitLocked, tt.locked)
+			}
+			if !reflect.DeepEqual(got.ParticipantIDs, tt.people) {
+				t.Errorf("ParticipantIDs = %v, want %v", got.ParticipantIDs, tt.people)
+			}
+		})
+	}
+}
+
+func TestUpdateExpense_OnePersonsAmountFollowsANewTotal(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.listing = listingOf(t, map[string]any{
+		"id": 42, "total_price": 1200, "ticket_json": `{"items":[{"name":"目薬","price":"1200","parts":[8]}]}`,
+		"members": []any{member(3, 0), member(8, 1200)},
+	})
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := readForEdit(t, repo)
 	expense.Price = 1500
 
-	err = repo.UpdateExpense(context.Background(), &expense)
-	if !errors.Is(err, domain.ErrUnsupportedSplit) {
-		t.Fatalf("UpdateExpense() error = %v, want ErrInvalidExpense for unsupported custom split", err)
+	if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
 	}
-	if updates := stub.updates(); len(updates) != 0 {
-		t.Errorf("custom split update wrote %d requests, want none", len(updates))
+
+	fields := body(t, oneUpdate(t, stub))
+	if fields["total_price"] != float64(1500) {
+		t.Errorf("total_price = %v, want the new total", fields["total_price"])
+	}
+	if got, _ := fields["member_ids"].([]any); !reflect.DeepEqual(got, []any{float64(8)}) {
+		t.Errorf("member_ids = %#v, want the one person it is for", fields["member_ids"])
+	}
+	if _, sent := fields["members"]; sent {
+		t.Error("the update carried an amount per member, which would not follow the next new total")
+	}
+}
+
+func lockedSplit() map[string]any {
+	return map[string]any{
+		"id": 42, "total_price": 1200, "currency": "JPY", "exchange_rate": 4.7916,
+		"note": "PAYMENT:cash|for the trip", "expense_date": "2026-05-03",
+		"payers":      []any{map[string]any{"user_id": 3, "amount": 1000}, map[string]any{"user_id": 8, "amount": 200}},
+		"members":     []any{member(3, 900), member(8, 300)},
+		"ticket_json": `{"items":[{"name":"目薬","price":"900","parts":[3]},{"name":"お茶","price":"300","parts":[8]}]}`,
+	}
+}
+
+// TREK keeps what an update leaves out, so the whole body is checked: one more
+// field in it could move somebody's amount.
+func TestUpdateExpense_ALockedSplitSendsOnlyWhatMovesNoMoney(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.listing = listingOf(t, lockedSplit())
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := readForEdit(t, repo)
+	expense.Name = " 藥妝 "
+	expense.Category = domain.CategoryShopping
+	expense.Method = domain.PaymentMethodCreditCard
+	expense.ShoppedAt = expense.ShoppedAt.AddDate(0, 0, 1)
+	expense.ParticipantIDs = []string{"8", "3"}
+
+	if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
+	}
+
+	want := map[string]any{
+		"name": "藥妝", "category": "shopping", "note": "PAYMENT:credit_card|for the trip", "expense_date": "2026-05-04",
+	}
+	if got := body(t, oneUpdate(t, stub)); !reflect.DeepEqual(got, want) {
+		t.Errorf("update body = %#v, want only %#v", got, want)
+	}
+}
+
+func TestUpdateExpense_ALockedSplitOfSomeoneWhoLeftTheTripCanStillBeRenamed(t *testing.T) {
+	stub := newCreateStub(t)
+	row := lockedSplit()
+	row["members"] = []any{member(8, 300), member(42, 900)}
+	stub.listing = listingOf(t, row)
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := readForEdit(t, repo)
+	expense.Name = "藥妝"
+
+	if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
+	}
+	oneUpdate(t, stub)
+}
+
+func TestUpdateExpense_ALockedSplitRefusesWhatWouldMoveMoney(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*domain.Expense)
+	}{
+		{"the amount", func(e *domain.Expense) { e.Price = 1500 }},
+		{"the currency", func(e *domain.Expense) { e.Currency = domain.CurrencyTWD }},
+		{"the rate", func(e *domain.Expense) { e.ExchangeRate = decimal.RequireFromString("0.3") }},
+		{"the payer", func(e *domain.Expense) { e.PaidByID = "8" }},
+		{"who shares it", func(e *domain.Expense) { e.ParticipantIDs = []string{"8"} }},
+		{"a split locked after it was read", func(e *domain.Expense) { e.SplitLocked = false }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			stub.listing = listingOf(t, lockedSplit())
+			repo := stub.repo(t, domain.CurrencyTWD, nil)
+			expense := readForEdit(t, repo)
+			tt.change(&expense)
+
+			if err := repo.UpdateExpense(context.Background(), &expense); !errors.Is(err, domain.ErrUnsupportedSplit) {
+				t.Fatalf("UpdateExpense() error = %v, want ErrUnsupportedSplit", err)
+			}
+			if updates := stub.updates(); len(updates) != 0 {
+				t.Errorf("a refused edit wrote %d request(s), want none", len(updates))
+			}
+		})
 	}
 }

@@ -185,6 +185,39 @@ func TestBrowserEditFailureKeepsTheEditor(t *testing.T) {
 	assert.Equal(t, "9", app.expenseAt(0).PaidByID)
 }
 
+func TestBrowserEditsALockedSplit(t *testing.T) {
+	app := newBrowserApp(t, appOptions{})
+	stored := domain.Expense{
+		ID: "exp-0", Name: "藥妝", Price: 1200, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.22"),
+		Category: domain.CategoryShopping, Method: domain.PaymentMethodCash, PaidByID: "9", ParticipantIDs: []string{"8", "9"},
+		SplitLocked: true, ShoppedAt: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
+	}
+	app.repo.expenses = []domain.Expense{stored}
+	app.open()
+	app.waitReady()
+
+	app.click("#nav-list")
+	app.waitFor("the list", app.visible(`#list-content [data-edit]`))
+	app.click(`#list-content [data-edit]`)
+	app.waitFor("the note on what is locked", app.visible("#split-lock-note"))
+	assert.Contains(t, app.text(`document.getElementById("details-summary").textContent`), "Alice、Bob 各自金額")
+	app.click("#details-toggle")
+	app.waitFor("the details", app.visible("#paid-by-select"))
+	assert.True(t, app.flag(`["#price", "#currency-tabs", "#exchange-rate-input", "#paid-by-select", "#participants"].every((id) => document.querySelector(id).closest("[inert]"))`))
+	assert.False(t, app.flag(`["#name", "#category-tabs", "#method-tabs", "#date-input"].some((id) => document.querySelector(id).closest("[inert]"))`))
+
+	app.run(chromedp.SetValue(chromedp.CSS("#name"), "松本清"))
+	app.click("#submit-btn")
+	app.waitFor("the list", app.visible("#view-list"))
+
+	want := stored
+	want.Name = "松本清"
+	assert.Equal(t, want, app.expenseAt(0), "everything but the name is as stored")
+	assert.False(t, app.flag(`!!document.querySelector("#expense-form [inert], #expense-form #paid-by-select:disabled, #participants input:disabled")`), "a new expense has every field again")
+	assert.False(t, app.flag(app.visible("#split-lock-note")))
+	app.requireNoProblems()
+}
+
 func toastSaying(text string) string {
 	return fmt.Sprintf(`[...document.querySelectorAll("[data-slot=toast]")].some((el) => el.textContent.includes(%q))`, text)
 }

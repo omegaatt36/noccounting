@@ -28,7 +28,11 @@ type Expense struct {
 	PaidByID     string // empty means no payer
 	// Empty participants default to everyone on the trip, shared equally.
 	ParticipantIDs []string
-	ShoppedAt      time.Time
+	// SplitLocked marks an expense several people owe amounts of their own on.
+	// Only its name, category, method and day can change, since noccounting
+	// cannot work those amounts out again.
+	SplitLocked bool
+	ShoppedAt   time.Time
 	// ReceiptURL is a storage file ID on write and an authenticated download path on read.
 	ReceiptURL   string
 	ReceiptItems []ReceiptItem

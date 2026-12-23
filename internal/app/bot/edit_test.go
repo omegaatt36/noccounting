@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -244,6 +245,42 @@ func TestHandleEdit_FieldPrice(t *testing.T) {
 	}
 	if len(repo.updatedExpenses) != 1 || repo.updatedExpenses[0].Price != 250 {
 		t.Errorf("updatedExpenses = %+v, want price 250", repo.updatedExpenses)
+	}
+}
+
+func TestHandleEdit_ALockedSplitOffersNoAmount(t *testing.T) {
+	repo := &spyAccountingRepo{
+		expenses: []domain.Expense{{
+			ID: "exp-1", Name: "藥妝", Price: 1200, Currency: domain.CurrencyTWD, Category: domain.CategoryShopping,
+			Method: domain.PaymentMethodCash, ShoppedAt: time.Now(), SplitLocked: true,
+		}},
+	}
+	handler := newTestHandler(repo, nil)
+	press := func(data string) *spyContext {
+		t.Helper()
+		c := &spyContext{sender: &tele.User{ID: testTelegramUserID}, callback: &tele.Callback{Data: data}}
+		if err := handler.handleCallback(c); err != nil {
+			t.Fatalf("pressing %s: %v", data, err)
+		}
+		return c
+	}
+
+	opened := press("edit_select|exp-1")
+	if len(opened.sentMsgs) != 1 || !strings.Contains(opened.sentMsgs[0].(string), splitLockedText) {
+		t.Errorf("the edit card = %v, want it to say the amount is locked", opened.sentMsgs)
+	}
+	if markup, ok := opened.sentOpts[0][0].(*tele.ReplyMarkup); !ok || slices.Contains(buttonData(markup), "edit_field|price") {
+		t.Errorf("the edit card's buttons = %+v, want none for the amount", opened.sentOpts)
+	}
+
+	// A card sent before the split was locked still has the button.
+	if pressed := press("edit_field|price"); len(pressed.sentMsgs) != 0 || len(pressed.responded) != 1 || pressed.responded[0].Text != splitLockedText {
+		t.Errorf("pressing the amount answered %+v and sent %v, want only why it is locked", pressed.responded, pressed.sentMsgs)
+	}
+
+	press("edit_cat|groceries")
+	if len(repo.updatedExpenses) != 1 || repo.updatedExpenses[0].Category != domain.CategoryGroceries {
+		t.Errorf("updatedExpenses = %+v, want the new category", repo.updatedExpenses)
 	}
 }
 

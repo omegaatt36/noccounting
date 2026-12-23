@@ -368,6 +368,10 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 		return err
 	}
 
+	if e.SplitLocked {
+		return r.updateLockedExpense(ctx, itemID, e)
+	}
+
 	body, err := r.newBudgetItem(ctx, e)
 	if err != nil {
 		return err
@@ -382,18 +386,93 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	if err != nil {
 		return err
 	}
+	// The amounts were set after e was read, and this update would clear them.
+	if row.item.splitLocked() {
+		return fmt.Errorf("%w: %q was given amounts per person in TREK", domain.ErrUnsupportedSplit, e.Name)
+	}
 	body.Note = encodeNote(e.Method, row.noteText)
 
-	if len(row.payerIDs) > 1 {
+	if payerIDs := row.item.payerIDs(); len(payerIDs) > 1 {
 		slog.Warn("the TREK budget item was paid by several users, and this update rewrites them with the single payer noccounting records; the split is replaced by the expense's full total",
 			"trip_id", r.tripID, "item_id", itemID, "name", e.Name,
-			"paid_by", e.PaidByID, "split_payers", row.payerIDs)
+			"paid_by", e.PaidByID, "split_payers", payerIDs)
 	}
 
-	if row.customSplit {
-		return fmt.Errorf("%w: edit this expense in TREK", domain.ErrUnsupportedSplit)
-	}
+	return r.putBudgetItem(ctx, itemID, e, body, body.TotalPrice)
+}
 
+// lockedItemRequest is an edit of an expense whose people owe amounts of their
+// own. TREK keeps every field an update leaves out, so the total, the payers,
+// each member's amount and the receipt lines stay exactly as stored.
+type lockedItemRequest struct {
+	Name        string `json:"name"`
+	Category    string `json:"category"`
+	Note        string `json:"note"`
+	ExpenseDate string `json:"expense_date"`
+}
+
+func (r *tripRepo) updateLockedExpense(ctx context.Context, itemID int64, e *domain.Expense) error {
+	if err := validateExpense(e); err != nil {
+		return err
+	}
+	row, err := r.storedRowOf(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	field, err := r.lockedChange(e, row.item)
+	if err != nil {
+		return err
+	}
+	if field != "" {
+		return fmt.Errorf("%w: the %s of %q can only be changed in TREK", domain.ErrUnsupportedSplit, field, e.Name)
+	}
+	return r.putBudgetItem(ctx, itemID, e, lockedItemRequest{
+		Name:        strings.TrimSpace(e.Name),
+		Category:    string(e.Category),
+		Note:        encodeNote(e.Method, row.noteText),
+		ExpenseDate: e.ShoppedAt.Format(time.DateOnly),
+	}, row.item.TotalPrice)
+}
+
+// lockedChange names the first thing e changes that the stored members' amounts
+// hang on, or nothing when e leaves all of them alone.
+func (r *tripRepo) lockedChange(e *domain.Expense, item budgetItem) (string, error) {
+	currency := item.currencyOr(r.baseCurrency)
+	if !sameCurrency(e.Currency, currency) {
+		return "currency", nil
+	}
+	price, err := minorUnits(item.TotalPrice, currency)
+	if err != nil {
+		return "", err
+	}
+	if e.Price != price {
+		return "amount", nil
+	}
+	if e.PaidByID != trekUserID(item.payerID()) {
+		return "payer", nil
+	}
+	if !sameMembers(e.ParticipantIDs, item.memberIDs()) {
+		return "split", nil
+	}
+	// A row without a frozen rate was read at whatever was quoted then, so there is no stored rate to differ from.
+	if !sameCurrency(currency, r.baseCurrency) && hasRate(e.ExchangeRate) && hasFrozenRate(item.ExchangeRate) {
+		rate, err := fromTrekRate(item.ExchangeRate)
+		if err != nil {
+			return "", err
+		}
+		if !e.ExchangeRate.Equal(rate) {
+			return "exchange rate", nil
+		}
+	}
+	return "", nil
+}
+
+func sameMembers(a, b []string) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// putBudgetItem sends body as the update of e's row, which TREK should answer with total.
+func (r *tripRepo) putBudgetItem(ctx context.Context, itemID int64, e *domain.Expense, body any, total float64) error {
 	var updated struct {
 		Item struct {
 			TotalPrice float64 `json:"total_price"`
@@ -405,10 +484,10 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 
 	r.budgetCache.invalidate()
 
-	if math.Abs(updated.Item.TotalPrice-body.TotalPrice) > storedAmountTolerance {
-		slog.Warn("TREK stored an amount other than the one noccounting sent; the expense no longer has the total it was edited to",
+	if math.Abs(updated.Item.TotalPrice-total) > storedAmountTolerance {
+		slog.Warn("TREK answered an edit with an amount other than the one expected; the expense no longer has the total it should",
 			"trip_id", r.tripID, "item_id", itemID, "name", e.Name,
-			"sent", body.TotalPrice, "stored", updated.Item.TotalPrice)
+			"want", total, "stored", updated.Item.TotalPrice)
 	}
 	slog.Debug("updated a TREK budget item",
 		"trip_id", r.tripID, "item_id", itemID, "name", e.Name, "currency", e.Currency)
@@ -418,9 +497,8 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 const storedAmountTolerance = 1e-6
 
 type storedRow struct {
-	noteText    string
-	payerIDs    []int64
-	customSplit bool
+	item     budgetItem
+	noteText string
 }
 
 func (r *tripRepo) budgetItems(ctx context.Context) ([]budgetItem, error) {
@@ -448,7 +526,7 @@ func (r *tripRepo) storedRowOf(ctx context.Context, itemID int64) (storedRow, er
 					"trip_id", r.tripID, "item_id", itemID)
 				text = ""
 			}
-			return storedRow{noteText: text, payerIDs: item.payerIDs(), customSplit: item.hasCustomSplit()}, nil
+			return storedRow{item: item, noteText: text}, nil
 		}
 	}
 
@@ -532,17 +610,14 @@ type readExpense struct {
 }
 
 func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpense, error) {
-	currency := item.Currency
-	if strings.TrimSpace(currency) == "" {
-		currency = string(r.baseCurrency)
-	}
+	currency := item.currencyOr(r.baseCurrency)
 
-	price, err := minorUnits(item.TotalPrice, domain.Currency(currency))
+	price, err := minorUnits(item.TotalPrice, currency)
 	if err != nil {
 		return readExpense{}, err
 	}
 
-	rate, err := rateForRead(ctx, item.ExchangeRate, domain.Currency(currency), r.baseCurrency, r.rates)
+	rate, err := rateForRead(ctx, item.ExchangeRate, currency, r.baseCurrency, r.rates)
 	if err != nil {
 		return readExpense{}, err
 	}
@@ -561,7 +636,7 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 	payer := item.payerID()
 	lookup := item.Payers
 
-	lines := decodeTicketJSON(item.TicketJSON, domain.Currency(currency))
+	lines := decodeTicketJSON(item.TicketJSON, currency)
 	if len(lines) == 0 && strings.TrimSpace(item.TicketJSON) != "" {
 		slog.Debug("a budget item carries a receipt noccounting could not read, so its expense is reported with no lines",
 			"trip_id", r.tripID, "item_id", item.ID, "name", item.Name)
@@ -572,13 +647,14 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 			ID:             strconv.FormatInt(item.ID, 10),
 			Name:           item.Name,
 			Price:          price,
-			Currency:       domain.Currency(currency),
+			Currency:       currency,
 			ExchangeRate:   rate,
 			Category:       fromTrekCategory(item.Category),
 			Method:         method,
 			PaidByID:       trekUserID(payer),
 			ShoppedAt:      shoppedAt,
 			ParticipantIDs: item.memberIDs(),
+			SplitLocked:    item.splitLocked(),
 			ReceiptURL:     item.receiptURL(),
 			ReceiptItems:   lines,
 		},
@@ -623,13 +699,39 @@ type budgetItemMember struct {
 	Amount *float64 `json:"amount"`
 }
 
-func (b budgetItem) hasCustomSplit() bool {
-	for _, member := range b.Members {
-		if member.Amount != nil {
-			return true
-		}
+func (b budgetItem) currencyOr(base domain.Currency) domain.Currency {
+	if strings.TrimSpace(b.Currency) == "" {
+		return base
 	}
-	return false
+	return domain.Currency(b.Currency)
+}
+
+// splitLocked reports amounts of the members' own that an equal split between
+// the people memberIDs names would not come to.
+func (b budgetItem) splitLocked() bool {
+	custom := slices.ContainsFunc(b.Members, func(m budgetItemMember) bool { return m.Amount != nil })
+	return custom && b.soleSharer() == 0
+}
+
+// soleSharer is the one person who owes all of an expense split by amounts, 0
+// when there is no such person. Others may be listed at zero, as a receipt whose
+// lines all went to one person is. An amount that is not the total does not
+// count: TREK settles it as it stands, and an equal split would change it.
+func (b budgetItem) soleSharer() int64 {
+	var sharer int64
+	for _, member := range b.Members {
+		if member.Amount == nil {
+			return 0
+		}
+		if *member.Amount == 0 {
+			continue
+		}
+		if sharer != 0 || math.Abs(*member.Amount-b.TotalPrice) > storedAmountTolerance {
+			return 0
+		}
+		sharer = member.UserID
+	}
+	return sharer
 }
 
 type budgetItemPayer struct {
@@ -669,7 +771,11 @@ func (b budgetItem) payerIDs() []int64 {
 	return ids
 }
 
+// memberIDs are the people who share the expense.
 func (b budgetItem) memberIDs() []string {
+	if sharer := b.soleSharer(); sharer > 0 {
+		return []string{trekUserID(sharer)}
+	}
 	ids := make([]string, 0, len(b.Members))
 	for _, member := range b.Members {
 		if member.UserID > 0 {

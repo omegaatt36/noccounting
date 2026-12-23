@@ -29,6 +29,7 @@ type expenseEdit struct {
 	// payer outside the user mapping, whom the form then leaves as they are.
 	PaidBy       string   `json:"paid_by"`
 	Participants []string `json:"participants"`
+	SplitLocked  bool     `json:"split_locked"`
 	ShoppedAt    string   `json:"shopped_at"`
 	HasReceipt   bool     `json:"has_receipt"`
 }
@@ -164,6 +165,7 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 			Method:       string(exp.Method),
 			PaidBy:       telegramIDs[exp.PaidByID],
 			Participants: exp.ParticipantIDs,
+			SplitLocked:  exp.SplitLocked,
 			ShoppedAt:    exp.ShoppedAt.Format(time.DateOnly),
 			HasReceipt:   exp.ReceiptURL != "",
 		})

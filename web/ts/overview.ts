@@ -17,15 +17,18 @@ export interface DetailParts {
   date: string;
   // people are the names ticked; null leaves who shares it out of the line.
   people: string[] | null;
+  // ownAmounts says each person owes an amount of their own instead of an equal part.
+  ownAmounts?: boolean;
 }
 
 // detailsSummary is the folded details in one line, such as
 // 💵 現金・小明 付・今天・小明、小美 平分.
-export function detailsSummary({ category, method, payer, date, people }: DetailParts): string {
+export function detailsSummary({ category, method, payer, date, people, ownAmounts = false }: DetailParts): string {
+  const share = ownAmounts ? "各自金額" : "平分";
   const parts = [category, method, payer && `${payer} 付`, date];
   if (people?.length === 1) parts.push(`只算 ${people[0]}`);
-  else if (people && people.length > 3) parts.push(`${people.length} 人平分`);
-  else if (people && people.length > 1) parts.push(`${people.join("、")} 平分`);
+  else if (people && people.length > 3) parts.push(`${people.length} 人${share}`);
+  else if (people && people.length > 1) parts.push(`${people.join("、")} ${share}`);
   return parts.filter(Boolean).join("・");
 }
 
@@ -96,6 +99,7 @@ export function refreshOverview(): void {
       payer: payerName(),
       date: dateLabel(),
       people: byLine ? null : tickedNames(),
+      ownAmounts: $("split-lock-note")?.classList.contains("hidden") === false,
     });
   }
 
