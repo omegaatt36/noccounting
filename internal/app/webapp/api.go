@@ -28,6 +28,8 @@ type MemberInfo struct {
 type UserInfo struct {
 	Nickname   string `json:"nickname"`
 	TelegramID int64  `json:"telegram_id"`
+	// MemberID is who they are among the trip members.
+	MemberID string `json:"member_id"`
 }
 
 type BootstrapResponse struct {
@@ -131,7 +133,7 @@ func (h *Handler) userInfos() []UserInfo {
 	}
 	infos := make([]UserInfo, 0, len(users))
 	for _, u := range users {
-		infos = append(infos, UserInfo{Nickname: u.Nickname, TelegramID: u.TelegramID})
+		infos = append(infos, UserInfo{Nickname: u.Nickname, TelegramID: u.TelegramID, MemberID: u.BackendUserID})
 	}
 	return infos
 }

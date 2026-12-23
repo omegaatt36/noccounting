@@ -210,6 +210,8 @@ func TestBrowserWrappedChoicesStayInTheirList(t *testing.T) {
 		})()`, tabsID)
 	}
 	assert.True(t, app.flag(contained("category-tabs")))
+	app.click("#details-toggle")
+	app.waitFor("the details", app.visible("#method-tabs"))
 	assert.True(t, app.flag(contained("method-tabs")))
 	app.click("#more-categories-btn")
 	assert.True(t, app.flag(contained("category-tabs")), "with every category showing")
@@ -456,7 +458,7 @@ func TestBrowserReceiptScanAndSave(t *testing.T) {
 			Summary:       "LAWSON 超商",
 			Total:         860,
 			Currency:      domain.CurrencyJPY,
-			Category:      domain.CategoryGroceries,
+			Category:      domain.CategoryHealth,
 			PaymentMethod: domain.PaymentMethodIcCard,
 			Items: []domain.ReceiptItem{
 				{Name: "からあげクン", NameZH: "炸雞塊", Price: 260, Category: domain.CategoryFood},
@@ -470,19 +472,17 @@ func TestBrowserReceiptScanAndSave(t *testing.T) {
 
 	assert.False(t, app.flag(app.visible("#more-categories")), "secondary categories start collapsed")
 
-	app.run(chromedp.Evaluate[chromedp.Void](`(() => {
-		const input = document.getElementById("receipt-file-input");
-		const dt = new DataTransfer();
-		dt.items.add(new File(["fake-image"], "receipt.jpg", { type: "image/jpeg" }));
-		input.files = dt.files;
-		input.dispatchEvent(new Event("change", { bubbles: true }));
-	})()`))
-
+	app.scanReceipt()
 	app.waitFor("the scanned summary", `document.getElementById("name").value === "LAWSON 超商"`)
 	assert.Equal(t, "860", app.text(`document.getElementById("price").value`))
 	assert.Equal(t, "JPY", app.text(`document.getElementById("currency-input").value`))
-	assert.Equal(t, "groceries", app.text(`document.getElementById("category-input").value`))
+	assert.Equal(t, "health", app.text(`document.getElementById("category-input").value`))
 	assert.Equal(t, "ic_card", app.text(`document.getElementById("method-input").value`))
+	summary := app.text(`document.getElementById("details-summary").textContent`)
+	assert.Contains(t, summary, "醫療", "the folded details say what the scan filled in")
+	assert.Contains(t, summary, "IC卡")
+	assert.False(t, app.flag(app.visible("#category-tabs")), "the lines take the page and the category is folded away")
+	app.click("#details-toggle")
 	assert.True(t, app.flag(app.visible("#more-categories")), "selecting a secondary category expands the section")
 	assert.NotEmpty(t, app.text(`document.getElementById("receipt-token").value`), "the scan leaves a token for its photo, not an upload")
 
@@ -499,12 +499,150 @@ func TestBrowserReceiptScanAndSave(t *testing.T) {
 	assert.Equal(t, "LAWSON 超商", saved.Name)
 	assert.Equal(t, uint64(860), saved.Price)
 	assert.Equal(t, domain.CurrencyJPY, saved.Currency)
-	assert.Equal(t, domain.CategoryGroceries, saved.Category)
+	assert.Equal(t, domain.CategoryHealth, saved.Category)
 	assert.Equal(t, domain.PaymentMethodIcCard, saved.Method)
 	assert.Equal(t, "https://example.com/receipt.jpg", saved.ReceiptURL)
 	require.Len(t, saved.ReceiptItems, 2)
 	assert.Equal(t, "からあげクン（炸雞塊）", saved.ReceiptItems[0].Name)
 	assert.Equal(t, int64(260), saved.ReceiptItems[0].Price)
+	assert.Empty(t, saved.ReceiptItems[0].ParticipantIDs, "a receipt nobody was picked on is shared whole")
+	assert.False(t, app.flag(app.visible("#receipt-lines")), "the lines go with the receipt")
+	assert.True(t, app.flag(app.visible("#category-tabs")), "the plain form is back")
+
+	app.requireNoProblems()
+}
+
+func (a *browserApp) scanReceipt() {
+	a.t.Helper()
+	a.run(chromedp.Evaluate[chromedp.Void](`(() => {
+		const input = document.getElementById("receipt-file-input");
+		const dt = new DataTransfer();
+		dt.items.add(new File(["fake-image"], "receipt.jpg", { type: "image/jpeg" }));
+		input.files = dt.files;
+		input.dispatchEvent(new Event("change", { bubbles: true }));
+	})()`))
+}
+
+// drugstoreReceipt is a long receipt of two people's things, the case the page is laid out for.
+func drugstoreReceipt() *domain.ReceiptAnalysis {
+	analysis := &domain.ReceiptAnalysis{
+		Summary:  "ココカラファイン 藥妝店",
+		Currency: domain.CurrencyJPY,
+		Category: domain.CategoryShopping,
+	}
+	for i := range 15 {
+		analysis.Items = append(analysis.Items, domain.ReceiptItem{
+			Name: fmt.Sprintf("薬用スキンケア化粧水 つめかえ用 %d", i+1), NameZH: "藥用保濕化妝水補充包", Price: 1000,
+		})
+	}
+	analysis.Total = 16500
+	return analysis
+}
+
+func TestBrowserGivesReceiptLinesToPeople(t *testing.T) {
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: drugstoreReceipt()}})
+	app.open()
+	app.waitReady()
+	app.scanReceipt()
+	app.waitFor("the lines", app.visible("#receipt-lines"))
+
+	pressed := func(key string) string {
+		return app.text(fmt.Sprintf(`document.querySelector('[data-assign="%s"]').getAttribute("aria-pressed")`, key))
+	}
+	totals := func() string { return app.text(`document.getElementById("assign-totals").textContent`) }
+
+	assert.Equal(t, "true true", pressed("0:8")+" "+pressed("0:9"), "a line starts out everyone's")
+	assert.Contains(t, totals(), "Bob 還 Alice 約 ¥8,250")
+	assert.False(t, app.flag(app.visible("#assign-note")))
+
+	app.click(`[data-assign="all:8"]`)
+	for i := 10; i < 15; i++ {
+		app.click(fmt.Sprintf(`[data-assign="%d:9"]`, i))
+	}
+	assert.Equal(t, "true false", pressed("0:8")+" "+pressed("0:9"))
+	assert.Equal(t, "false true", pressed("14:8")+" "+pressed("14:9"))
+	assert.Contains(t, totals(), "Bob 還 Alice 約 ¥5,500")
+	assert.Contains(t, app.text(`document.getElementById("assign-note").textContent`), "稅金等 ¥1,500")
+
+	app.click(`[data-assign="0:8"]`)
+	assert.Equal(t, "true true", pressed("0:8")+" "+pressed("0:9"), "pressing the owner again shares the line")
+	app.click(`[data-assign="0:8"]`)
+
+	assert.Equal(t, "記一筆 ¥16,500", app.text(`document.getElementById("submit-label").textContent`))
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝店"))
+	require.Equal(t, 1, app.expenseCount(), "the receipt is one expense")
+	saved := app.expenseAt(0)
+	assert.Equal(t, "8", saved.PaidByID)
+	require.Len(t, saved.ReceiptItems, 15)
+	assert.Equal(t, []string{"8"}, saved.ReceiptItems[0].ParticipantIDs)
+	assert.Equal(t, []string{"9"}, saved.ReceiptItems[14].ParticipantIDs)
+
+	app.requireNoProblems()
+}
+
+func TestBrowserSplitsAReceiptIntoExpenses(t *testing.T) {
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: drugstoreReceipt()}})
+	app.open()
+	app.waitReady()
+	app.scanReceipt()
+	app.waitFor("the lines", app.visible("#receipt-lines"))
+
+	app.click(`[data-assign="0:9"]`)
+	app.click("#split-toggle")
+	assert.False(t, app.flag(app.visible(`[data-assign="0:9"]`)), "separate expenses are not given out line by line")
+	assert.Equal(t, "新增 15 筆消費", app.text(`document.getElementById("submit-label").textContent`))
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("記成 15 筆"))
+	assert.Equal(t, 15, app.expenseCount())
+
+	app.requireNoProblems()
+}
+
+// The blocks of the form follow one another without overlapping and nothing runs
+// off the side, on the narrow phones where they once did.
+func TestBrowserFormFitsAPhone(t *testing.T) {
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: drugstoreReceipt()}})
+	app.run(chromedp.EmulateViewport(360, 740, chromedp.EmulateMobile))
+	app.open()
+	app.waitReady()
+
+	misplaced := func() []string {
+		return evalBrowser[[]string](app, `(() => {
+			const shown = (el) => el.getClientRects().length > 0;
+			const wrong = [];
+			const blocks = [...document.getElementById("expense-form").children]
+				.filter((el) => shown(el) && getComputedStyle(el).position === "static");
+			blocks.forEach((el, i) => {
+				const next = blocks[i + 1];
+				if (next && el.getBoundingClientRect().bottom > next.getBoundingClientRect().top + 0.5) wrong.push(el.id + " over " + next.id);
+			});
+			for (const el of document.querySelectorAll("#expense-form button, #expense-form input, #expense-form select, #expense-form label, #expense-form li span")) {
+				const r = el.getBoundingClientRect();
+				if (shown(el) && r.width > 1 && (r.left < -0.5 || r.right > innerWidth + 0.5)) wrong.push("off the side: " + el.outerHTML.slice(0, 90));
+			}
+			for (const el of document.querySelectorAll("#expense-form button")) {
+				if (shown(el) && el.scrollWidth > el.clientWidth + 1) wrong.push("words past the button: " + el.outerHTML.slice(0, 90));
+			}
+			if (document.documentElement.scrollWidth > innerWidth) wrong.push("the page scrolls sideways");
+			return wrong;
+		})()`)
+	}
+
+	app.click("#more-categories-btn")
+	app.click("#details-toggle")
+	app.waitFor("the details", app.visible("#details"))
+	app.click(`#currency-tabs [data-templ-value="JPY"]`)
+	app.waitFor("the live exchange rate", `document.getElementById("exchange-rate-input").value === "0.22"`)
+	app.waitFor("the rate to unfold", `document.getElementById("exchange-rate-section").getAnimations().length === 0`)
+	assert.Empty(t, misplaced(), "typing an expense in, everything open")
+
+	app.scanReceipt()
+	app.waitFor("the lines", app.visible("#receipt-lines"))
+	assert.Empty(t, misplaced(), "a scanned receipt")
+	app.click("#details-toggle")
+	app.waitFor("the details", app.visible("#details"))
+	assert.Empty(t, misplaced(), "a scanned receipt, everything open")
 
 	app.requireNoProblems()
 }
@@ -536,6 +674,7 @@ func TestBrowserAndroidCameraScansAReceipt(t *testing.T) {
 	app.waitFor("the scanned summary", `document.getElementById("name").value === "LAWSON 超商"`)
 	assert.False(t, app.flag(app.visible("#camera-sheet")))
 	assert.NotEmpty(t, app.text(`document.getElementById("receipt-token").value`), "the picture is scanned like a chosen one")
+	app.waitFor("the photo beside the amount", app.visible("#scan-photo"))
 
 	app.requireNoProblems()
 }

@@ -20,6 +20,7 @@ interface Member {
 interface User {
   telegram_id: number;
   nickname: string;
+  member_id: string;
 }
 
 interface Bootstrap {
@@ -70,6 +71,7 @@ function renderUsers(ctx: TelegramContext, users: User[]): void {
     const isCurrent = u.telegram_id === ctx.currentUserId;
     opt.textContent = isCurrent ? `${u.nickname} (本人)` : u.nickname;
     if (isCurrent) opt.selected = true;
+    if (u.member_id) opt.dataset.member = u.member_id;
     select.appendChild(opt);
   }
 }
@@ -142,7 +144,7 @@ function renderMembers(members: Member[]): void {
 
     const chip = document.createElement("span");
     chip.className =
-      "inline-block px-3 py-1 rounded-full text-sm border border-input bg-muted text-muted-foreground " +
+      "inline-block px-4 py-2 rounded-full text-sm border border-input bg-muted text-muted-foreground " +
       "peer-checked:bg-primary peer-checked:text-primary-foreground peer-checked:border-primary " +
       "peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring transition-colors";
     chip.textContent = member.name;

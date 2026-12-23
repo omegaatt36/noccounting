@@ -134,25 +134,32 @@ async function nativeForm(success = false) {
     window: { Telegram: { WebApp: ctx.tg } }, console, CustomEvent,
   });
   const cache = new Map();
-  async function load(name) {
-    if (cache.has(name)) return cache.get(name);
-    let module;
+  // Modules share imports, so each is made once and linking walks the graph from the two at the top.
+  function load(name) {
+    if (!cache.has(name)) cache.set(name, make(name));
+    return cache.get(name);
+  }
+  async function make(name) {
     if (["storage", "exchange-rate"].includes(name)) {
-      module = new vm.SyntheticModule(["STORAGE_KEYS", "saveDefaults", "updateExchangeRateVisibility", "fetchExchangeRate"], function () {
+      return new vm.SyntheticModule(["STORAGE_KEYS", "saveDefaults", "updateExchangeRateVisibility", "fetchExchangeRate"], function () {
         this.setExport("STORAGE_KEYS", {});
         for (const key of ["saveDefaults", "updateExchangeRateVisibility", "fetchExchangeRate"]) this.setExport(key, key === "saveDefaults" ? () => { saved++; } : () => {});
       }, { context });
-    } else if (name === "camera") {
-      module = new vm.SyntheticModule(["setupCameraButton"], function () {
+    }
+    if (name === "camera") {
+      return new vm.SyntheticModule(["setupCameraButton"], function () {
         this.setExport("setupCameraButton", () => {});
       }, { context });
-    } else module = new vm.SourceTextModule(await readFile(`internal/app/webapp/static/${name}.js`, "utf8"), { context });
-    cache.set(name, module);
-    await module.link((specifier) => load(specifier.replace("./", "").replace(".js", "")));
+    }
+    return new vm.SourceTextModule(await readFile(`internal/app/webapp/static/${name}.js`, "utf8"), { context });
+  }
+  async function linked(name) {
+    const module = await load(name);
+    if (module.status === "unlinked") await module.link((specifier) => load(specifier.replace("./", "").replace(".js", "")));
     return module;
   }
-  const auth = await load("auth");
-  const formModule = await load("form");
+  const auth = await linked("auth");
+  const formModule = await linked("form");
   await auth.evaluate();
   await formModule.evaluate();
   formModule.namespace.setupEventListeners(ctx);

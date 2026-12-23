@@ -1,6 +1,8 @@
 package components
 
 import (
+	"strings"
+
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/app/format"
 	"github.com/omegaatt36/noccounting/internal/app/webapp/components/ui/button"
@@ -16,7 +18,7 @@ templ ExpenseForm() {
 		hx-post="/api/expense"
 		hx-target="#result"
 		hx-swap="innerHTML"
-		class="space-y-4"
+		class="group/form space-y-4"
 	>
 		<input type="hidden" id="init_data" name="init_data" value=""/>
 		<input type="hidden" id="trip-id-input" name="trip_id" value=""/>
@@ -31,8 +33,9 @@ templ ExpenseForm() {
 					data-action="cancel-edit"
 					class="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-sm text-muted-foreground hover:text-foreground transition-colors"
 				>
-					<span aria-hidden="true" class="inline-flex">@icon.ArrowLeft(icon.Props{Size: 16})
-</span>
+					<span aria-hidden="true" class="inline-flex">
+						@icon.ArrowLeft(icon.Props{Size: 16})
+					</span>
 					返回明細
 				</button>
 				<button
@@ -40,267 +43,273 @@ templ ExpenseForm() {
 					data-action="delete-expense"
 					class="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-sm text-destructive hover:bg-destructive/10 transition-colors"
 				>
-					<span aria-hidden="true" class="inline-flex">@icon.Trash2(icon.Props{Size: 16})
-</span>
+					<span aria-hidden="true" class="inline-flex">
+						@icon.Trash2(icon.Props{Size: 16})
+					</span>
 					刪除
 				</button>
 			</div>
 		</div>
-		<h1 class="flex items-center justify-center gap-2 text-xl font-bold py-1">
-			<span aria-hidden="true" class="inline-flex">@icon.SquarePen(icon.Props{Size: 22})
-</span>
-			<span id="form-title">新增消費</span>
-		</h1>
-		<div id="receipt-row" class="flex items-center justify-between pb-1">
-			<div class="flex flex-wrap items-center gap-2">
-				@cameraButton("receipt-camera-btn", "拍照辨識")
-				<label
-					for="receipt-file-input"
-					class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
-				>
-					<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
-</span>
-					<span data-gallery-label="從相簿選">拍照 / 上傳收據辨識</span>
-				</label>
-			</div>
-			<input type="file" id="receipt-file-input" accept="image/*" class="hidden"/>
-			<span id="receipt-scanning-indicator" role="status" class="hidden text-xs text-primary font-medium animate-pulse">
-				<span class="inline-flex items-center gap-1.5">
-					<span aria-hidden="true" class="inline-flex">@icon.ScanLine(icon.Props{Size: 14})
-</span>
-					正在分析收據...
-				</span>
+		<h1 id="form-title" class="sr-only">新增消費</h1>
+		<div id="scan-status" role="status" class="hidden items-center gap-1.5 text-sm text-primary font-medium animate-pulse">
+			<span aria-hidden="true" class="inline-flex">
+				@icon.ScanLine(icon.Props{Size: 16})
 			</span>
+			正在分析收據...
 		</div>
-		<label id="split-row" class="hidden flex items-center gap-2 pb-1 text-sm text-foreground">
-			<input type="checkbox" id="split-toggle" name="split" value="1" class="size-4 accent-primary"/>
-			<span id="split-label">拆開記</span>
-		</label>
-		<p id="split-note" role="status" class="hidden pb-1 text-xs text-muted-foreground"></p>
-		<label id="assign-row" class="hidden flex items-center gap-2 pb-1 text-sm text-foreground">
-			<input type="checkbox" id="assign-toggle" name="assign" value="1" class="size-4 accent-primary"/>
-			<span>逐項分攤：每一項指定給誰</span>
-		</label>
-		<div id="assign-panel" class="hidden space-y-2 pb-1">
-			<p class="text-xs text-muted-foreground">記成一筆，由選的付款人付。標「共同」的項目由下面勾選的分攤的人平分。</p>
-			<div id="assign-bulk" class="flex flex-wrap items-center gap-1"></div>
-			<ul id="assign-lines" aria-label="收據品項" class="space-y-1.5"></ul>
-			<p id="assign-totals" role="status" class="text-xs text-muted-foreground"></p>
+		<div id="receipt-row" class="flex gap-2 group-data-receipt/form:flex-col">
+			@cameraButton("receipt-camera-btn", "拍照辨識", "重拍", "flex-1 "+rescanClass)
+			<label for="receipt-file-input" class={ photoButtonClass, "flex-1 border-border bg-card text-foreground", rescanClass }>
+				<span aria-hidden="true" class="inline-flex">
+					@icon.Image(icon.Props{Size: 18})
+				</span>
+				<span class="group-data-receipt/form:hidden" data-gallery-label="從相簿選">拍照 / 上傳收據辨識</span>
+				<span class="hidden group-data-receipt/form:inline">換一張</span>
+			</label>
+			<input type="file" id="receipt-file-input" accept="image/*" class="hidden"/>
 		</div>
-		<div id="receipt-edit-row" class="hidden space-y-2 pb-1">
+		<div id="receipt-edit-row" class="hidden space-y-2">
 			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
 			<p id="receipt-preview-note" class="hidden text-xs text-muted-foreground">這張收據照片的格式無法在這裡預覽，可以到 TREK 查看</p>
-			<div class="flex items-center justify-between">
-				<div class="flex flex-wrap items-center gap-2">
-					@cameraButton("receipt-attach-camera-btn", "拍照附上")
-					<label
-						for="receipt-attach-input"
-						class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-card hover:bg-muted text-foreground transition-all shadow-sm active:scale-95"
-					>
-						<span aria-hidden="true" class="inline-flex">@icon.Camera(icon.Props{Size: 14})
-</span>
-						<span data-gallery-label="從相簿選">附上收據照片</span>
-					</label>
-				</div>
+			<div class="flex gap-2">
+				@cameraButton("receipt-attach-camera-btn", "拍照附上", "", "flex-1")
+				<label for="receipt-attach-input" class={ photoButtonClass, "flex-1 border-border bg-card text-foreground" }>
+					<span aria-hidden="true" class="inline-flex">
+						@icon.Image(icon.Props{Size: 18})
+					</span>
+					<span data-gallery-label="從相簿選">附上收據照片</span>
+				</label>
 				<input type="file" id="receipt-attach-input" accept="image/*" class="hidden"/>
-				<span id="receipt-attach-indicator" role="status" class="hidden text-xs text-primary font-medium animate-pulse">上傳中...</span>
 			</div>
+			<p id="receipt-attach-indicator" role="status" class="hidden text-sm text-primary font-medium animate-pulse">上傳中...</p>
 		</div>
-		<div class="grid grid-cols-5 gap-3">
-			<div class="col-span-3">
-				@label.Label(label.Props{For: "name"}) {
+		<div id="form-head" class="flex items-center gap-3">
+			<canvas id="scan-photo" role="img" aria-label="剛掃的收據" class="hidden h-24 w-16 shrink-0 rounded-md border border-border bg-muted object-cover"></canvas>
+			<div class="min-w-0 flex-1 space-y-2">
+				<div id="amount-row" class="flex items-center justify-between gap-2">
+					// The field holds the bare number the form posts; the text over it is what people read.
+					<div class="relative min-w-0 flex-1">
+						<label for="price" class="sr-only">金額</label>
+						<input
+							type="text"
+							id="price"
+							name="price"
+							required
+							readonly
+							inputmode="none"
+							aria-haspopup="dialog"
+							aria-expanded="false"
+							aria-describedby="price-error"
+							class="block h-13 w-full cursor-pointer rounded-md border border-transparent bg-transparent text-transparent caret-transparent outline-none selection:bg-transparent focus-visible:border-ring"
+						/>
+						<span id="price-text" aria-hidden="true" class="pointer-events-none absolute inset-0 flex items-center gap-1 overflow-hidden whitespace-nowrap font-bold tabular-nums">
+							<span id="price-symbol" class="text-xl font-medium text-muted-foreground">¥</span>
+							<span id="price-digits" class="text-4xl text-muted-foreground group-data-receipt/form:text-3xl">0</span>
+						</span>
+					</div>
+					<div id="currency-block" class="flex shrink-0 items-center justify-between">
+						<span class="hidden text-sm font-medium group-data-receipt/form:inline">幣別</span>
+						<input type="hidden" name="currency" id="currency-input" value="JPY"/>
+						@tabs.Tabs(tabs.Props{ID: "currency-tabs", DefaultValue: "JPY"}) {
+							@tabs.List(tabs.ListProps{Class: "group-data-horizontal/tabs:h-11", Attributes: templ.Attributes{"aria-label": "幣別"}}) {
+								@tabs.Trigger(tabs.TriggerProps{Value: "JPY", Class: "px-2.5"}) {
+									🇯🇵 JPY
+								}
+								@tabs.Trigger(tabs.TriggerProps{Value: "TWD", Class: "px-2.5"}) {
+									🇹🇼 TWD
+								}
+							}
+						}
+					</div>
+				</div>
+				<p id="price-error" role="alert" class="hidden text-xs text-destructive">請輸入有效金額</p>
+				<p id="price-convert" class="hidden text-sm text-muted-foreground"></p>
+				@label.Label(label.Props{For: "name", Class: "sr-only"}) {
 					消費名稱
 				}
 				@input.Input(input.Props{
 					ID:          "name",
 					Name:        "name",
 					Type:        "text",
-					Placeholder: "例：拉麵（未填預設分類）",
+					Placeholder: "消費名稱（沒填就用分類）",
+					Class:       "h-11",
 					Attributes:  templ.Attributes{"aria-describedby": "name-error"},
 				})
-				<p id="name-error" role="alert" class="hidden text-xs text-destructive mt-1">請輸入消費名稱</p>
-			</div>
-			<div class="col-span-2">
-				@label.Label(label.Props{For: "price"}) {
-					金額
-				}
-				@input.Input(input.Props{
-					ID:          "price",
-					Name:        "price",
-					Type:        "text",
-					Placeholder: "0",
-					Attributes: templ.Attributes{
-						"required":         true,
-						"readonly":         true,
-						"inputmode":        "none",
-						"aria-haspopup":    "dialog",
-						"aria-expanded":    "false",
-						"aria-describedby": "price-error",
-					},
-					Class: "cursor-pointer",
-				})
-				<p id="price-error" role="alert" class="hidden text-xs text-destructive mt-1">請輸入有效金額</p>
+				<p id="name-error" role="alert" class="hidden text-xs text-destructive">請輸入消費名稱</p>
 			</div>
 		</div>
-		<div>
-			@label.Label(label.Props{}) {
-				分類
-			}
+		<div id="exchange-rate-section" class="overflow-hidden transition-all duration-300 ease-in-out" style="max-height: 0; opacity: 0">
+			<div class="flex items-center gap-2 p-1">
+				<label for="exchange-rate-input" class="text-sm whitespace-nowrap text-muted-foreground">匯率</label>
+				@input.Input(input.Props{
+					ID:   "exchange-rate-input",
+					Name: "exchange_rate",
+					Type: "text",
+					Attributes: templ.Attributes{
+						"inputmode":   "decimal",
+						"placeholder": "自動",
+					},
+					Class: "flex-1",
+				})
+				@button.Button(button.Props{
+					ID:         "fetch-rate-btn",
+					Type:       button.TypeButton,
+					Size:       button.SizeIcon,
+					Attributes: templ.Attributes{"aria-label": "取得即時匯率"},
+				}) {
+					<span class="fetch-text" aria-hidden="true">
+						<span class="inline-flex">
+							@icon.RefreshCw(icon.Props{Size: 16})
+						</span>
+					</span>
+					<span class="fetch-loading hidden" aria-hidden="true">
+						<span class="inline-flex">
+							@icon.LoaderCircle(icon.Props{Size: 16, Class: "animate-spin"})
+						</span>
+					</span>
+				}
+				<span id="rate-status" class="text-xs text-muted-foreground whitespace-nowrap"></span>
+			</div>
+			<p id="rate-hint" class="px-1 text-xs text-muted-foreground"></p>
+		</div>
+		<div id="category-block">
 			<input type="hidden" name="category" id="category-input" value={ string(domain.CategoryFood) }/>
 			@tabs.Tabs(tabs.Props{ID: "category-tabs", DefaultValue: string(domain.CategoryFood)}) {
-				@tabs.List(tabs.ListProps{Class: "grid grid-cols-3 gap-1.5 w-full h-auto group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "分類"}}) {
-					for _, category := range domain.CategoryValues()[:5] {
-						@tabs.Trigger(tabs.TriggerProps{
-							Value:      string(category),
-							Class:      "h-8",
-							Attributes: templ.Attributes{"data-category-label": format.CategoryLabel(category)},
-						}) {
-							{ format.Category(category) }
-						}
+				@tabs.List(tabs.ListProps{Class: "grid grid-cols-4 gap-1.5 w-full p-0 bg-transparent group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "分類"}}) {
+					for _, category := range domain.CategoryValues()[:7] {
+						@categoryTrigger(category)
 					}
 					<button
 						type="button"
 						id="more-categories-btn"
 						aria-expanded="false"
 						aria-controls="more-categories"
-						class="inline-flex items-center justify-center rounded-md px-2 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground border border-dashed border-border transition-colors cursor-pointer"
+						class="inline-flex h-14 items-center justify-center rounded-md border border-dashed border-border text-sm font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
 					>
-						更多分類 ▾
+						更多 ▾
 					</button>
-					<div id="more-categories" class="hidden col-span-3 grid grid-cols-3 gap-1.5 w-full">
-						for _, category := range domain.CategoryValues()[5:] {
-							@tabs.Trigger(tabs.TriggerProps{
-								Value:      string(category),
-								Class:      "h-8",
-								Attributes: templ.Attributes{"data-category-label": format.CategoryLabel(category)},
-							}) {
-								{ format.Category(category) }
-							}
+					<div id="more-categories" class="hidden col-span-4 grid grid-cols-4 gap-1.5 w-full">
+						for _, category := range domain.CategoryValues()[7:] {
+							@categoryTrigger(category)
 						}
 					</div>
 				}
 			}
 		</div>
-		<div>
-			@label.Label(label.Props{}) {
-				幣別
-			}
-			<input type="hidden" name="currency" id="currency-input" value="JPY"/>
-			@tabs.Tabs(tabs.Props{ID: "currency-tabs", DefaultValue: "JPY"}) {
-				@tabs.List(tabs.ListProps{Class: "flex gap-2 w-full", Attributes: templ.Attributes{"aria-label": "幣別"}}) {
-					@tabs.Trigger(tabs.TriggerProps{Value: "JPY", Class: "flex-1"}) {
-						🇯🇵 JPY
-					}
-					@tabs.Trigger(tabs.TriggerProps{Value: "TWD", Class: "flex-1"}) {
-						🇹🇼 TWD
-					}
+		<button
+			type="button"
+			id="details-toggle"
+			aria-expanded="false"
+			aria-controls="details"
+			class="flex min-h-12 w-full items-center justify-between gap-3 rounded-lg bg-card px-3 py-2 text-left text-sm text-foreground cursor-pointer"
+		>
+			<span id="details-summary"></span>
+			<span id="details-action" class="shrink-0 text-primary">更改 ▾</span>
+		</button>
+		<div id="details" class="hidden space-y-4 rounded-lg bg-card p-3">
+			<div>
+				@label.Label(label.Props{Class: "mb-1.5"}) {
+					付款方式
 				}
-			}
-			<div id="exchange-rate-section" class="overflow-hidden transition-all duration-300 ease-in-out" style="max-height: 0; opacity: 0;">
-				<div class="flex items-center gap-2 mt-3">
-					<label for="exchange-rate-input" class="text-sm whitespace-nowrap text-muted-foreground">匯率</label>
-					@input.Input(input.Props{
-						ID:   "exchange-rate-input",
-						Name: "exchange_rate",
-						Type: "text",
-						Attributes: templ.Attributes{
-							"inputmode":   "decimal",
-							"placeholder": "自動",
-						},
-						Class: "flex-1",
-					})
-					@button.Button(button.Props{
-						ID:         "fetch-rate-btn",
-						Type:       button.TypeButton,
-						Size:       button.SizeIcon,
-						Attributes: templ.Attributes{"aria-label": "取得即時匯率"},
-					}) {
-						<span class="fetch-text" aria-hidden="true"><span class="inline-flex">@icon.RefreshCw(icon.Props{Size: 16})
-</span></span>
-						<span class="fetch-loading hidden" aria-hidden="true"><span class="inline-flex">@icon.LoaderCircle(icon.Props{Size: 16, Class: "animate-spin"})
-</span></span>
-					}
-					<span id="rate-status" class="text-xs text-muted-foreground whitespace-nowrap"></span>
-				</div>
-				<p id="rate-hint" class="text-xs text-muted-foreground mt-1"></p>
-			</div>
-		</div>
-		<div>
-			@label.Label(label.Props{}) {
-				付款方式
-			}
-			<input type="hidden" name="method" id="method-input" value={ string(domain.PaymentMethodCash) }/>
-			@tabs.Tabs(tabs.Props{ID: "method-tabs", DefaultValue: string(domain.PaymentMethodCash)}) {
-				@tabs.List(tabs.ListProps{Class: "grid grid-cols-2 gap-1.5 w-full h-auto group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "付款方式"}}) {
-					for _, method := range domain.PaymentMethodValues() {
-						@tabs.Trigger(tabs.TriggerProps{Value: string(method), Class: "h-8"}) {
-							{ format.PaymentEmoji(method) } { format.PaymentLabel(method) }
+				<input type="hidden" name="method" id="method-input" value={ string(domain.PaymentMethodCash) }/>
+				@tabs.Tabs(tabs.Props{ID: "method-tabs", DefaultValue: string(domain.PaymentMethodCash)}) {
+					@tabs.List(tabs.ListProps{Class: "grid grid-cols-4 gap-1 w-full group-data-horizontal/tabs:h-auto", Attributes: templ.Attributes{"aria-label": "付款方式"}}) {
+						for _, method := range domain.PaymentMethodValues() {
+							@tabs.Trigger(tabs.TriggerProps{
+								Value:      string(method),
+								Class:      "h-13 flex-col gap-0 px-0",
+								Attributes: templ.Attributes{"data-choice-label": format.PaymentEmoji(method) + " " + format.PaymentLabel(method)},
+							}) {
+								<span aria-hidden="true">{ format.PaymentEmoji(method) }</span>
+								<span>{ format.PaymentLabel(method) }</span>
+							}
 						}
 					}
 				}
-			}
-		</div>
-		<div class="grid grid-cols-2 gap-3">
-			<div>
-				@label.Label(label.Props{For: "paid-by-select"}) {
+			</div>
+			<div class="flex items-center justify-between gap-3">
+				@label.Label(label.Props{For: "paid-by-select", Class: "shrink-0"}) {
 					付款人
 				}
 				<select
 					name="paid_by"
 					id="paid-by-select"
-					class="w-full px-3 py-2 rounded-md outline-none text-sm bg-input dark:bg-input/30 border border-input focus:ring-2 focus:ring-ring/50"
+					class="h-11 min-w-0 w-48 px-3 rounded-md outline-none text-sm bg-input dark:bg-input/30 border border-input focus:ring-2 focus:ring-ring/50"
 				></select>
 			</div>
-			<div>
-				@label.Label(label.Props{For: "date-input"}) {
-					日期
-				}
-				<div class="flex gap-1.5 mb-1.5 mt-1">
-					<button
-						type="button"
-						id="date-today-btn"
-						aria-pressed="true"
-						class="flex-1 text-xs rounded-md border border-input bg-primary text-primary-foreground py-1 transition-colors"
-					>今天</button>
-					<button
-						type="button"
-						id="date-yesterday-btn"
-						aria-pressed="false"
-						class="flex-1 text-xs rounded-md border border-input bg-muted text-muted-foreground py-1 transition-colors"
-					>昨天</button>
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between gap-3">
+					@label.Label(label.Props{For: "date-input", Class: "shrink-0"}) {
+						日期
+					}
+					<div class="flex w-48 gap-1.5">
+						<button
+							type="button"
+							id="date-today-btn"
+							aria-pressed="true"
+							class="h-11 flex-1 text-sm rounded-md border border-input bg-primary text-primary-foreground transition-colors"
+						>今天</button>
+						<button
+							type="button"
+							id="date-yesterday-btn"
+							aria-pressed="false"
+							class="h-11 flex-1 text-sm rounded-md border border-input bg-muted text-muted-foreground transition-colors"
+						>昨天</button>
+					</div>
 				</div>
 				@input.Input(input.Props{
-					ID:   "date-input",
-					Name: "shopped_at",
-					Type: "date",
+					ID:    "date-input",
+					Name:  "shopped_at",
+					Type:  "date",
+					Class: "ml-auto block h-11 w-48",
 				})
 			</div>
+			<div>
+				<div class="flex items-center justify-between gap-3">
+					@label.Label(label.Props{Class: "shrink-0"}) {
+						平分給
+					}
+					<div id="participants" role="group" aria-label="分攤的人" aria-describedby="participants-error" class="flex flex-wrap justify-end gap-1.5"></div>
+				</div>
+				<p id="participants-error" role="alert" class="hidden text-right text-xs text-destructive mt-1">至少要有一位分攤的人</p>
+			</div>
 		</div>
-		<div>
-			@label.Label(label.Props{}) {
-				分攤（平均分給勾選的人）
-			}
-			<div id="participants" role="group" aria-label="分攤的人" aria-describedby="participants-error" class="flex flex-wrap gap-1.5 mt-1"></div>
-			<p id="participants-error" role="alert" class="hidden text-xs text-destructive mt-1">至少要有一位分攤的人</p>
-		</div>
+		<input type="hidden" id="assign-input" name="assign" value=""/>
+		<section id="receipt-lines" aria-label="收據品項" class="hidden">
+			<div id="assign-head" class="sticky top-0 z-10 flex items-center border-b border-border bg-background"></div>
+			<ul id="assign-lines"></ul>
+			<p id="assign-note" class="hidden pt-2 text-xs text-muted-foreground"></p>
+			<div
+				id="assign-totals"
+				role="status"
+				class="sticky bottom-[calc(57px+env(safe-area-inset-bottom))] z-10 mt-2 flex flex-wrap items-baseline justify-between gap-x-4 rounded-lg bg-card px-3 py-2 text-sm tabular-nums shadow-lg"
+			></div>
+		</section>
+		<label id="split-row" class="hidden flex min-h-11 items-center gap-2 text-sm text-foreground">
+			<input type="checkbox" id="split-toggle" name="split" value="1" class="size-5 accent-primary"/>
+			<span id="split-label">拆開記</span>
+		</label>
+		<p id="split-note" role="status" class="hidden text-xs text-muted-foreground"></p>
 		@button.Button(button.Props{
-			ID:        "submit-btn",
-			Type:      button.TypeSubmit,
-			Variant:   button.VariantDefault,
-			Size:      button.SizeLg,
-			Class:     "hidden w-full",
+			ID:      "submit-btn",
+			Type:    button.TypeSubmit,
+			Variant: button.VariantDefault,
+			Size:    button.SizeLg,
+			Class:   "hidden w-full",
 		}) {
 			<span class="btn-text">
 				<span class="inline-flex items-center gap-2">
-					<span aria-hidden="true" class="inline-flex">@icon.Check(icon.Props{Size: 18})
-</span>
+					<span aria-hidden="true" class="inline-flex">
+						@icon.Check(icon.Props{Size: 18})
+					</span>
 					<span id="submit-label">新增消費</span>
 				</span>
 			</span>
 			<span class="btn-loading hidden">
 				<span class="inline-flex items-center gap-2">
-					<span aria-hidden="true" class="inline-flex">@icon.LoaderCircle(icon.Props{Size: 18, Class: "animate-spin"})
-</span>
+					<span aria-hidden="true" class="inline-flex">
+						@icon.LoaderCircle(icon.Props{Size: 18, Class: "animate-spin"})
+					</span>
 					處理中...
 				</span>
 			</span>
@@ -362,18 +371,38 @@ templ ExpenseForm() {
 	</form>
 }
 
+const photoButtonClass = "inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition-all active:scale-95"
+
+// rescanClass turns the scan buttons into small icons beside the scanned receipt.
+const rescanClass = "group-data-receipt/form:min-h-12 group-data-receipt/form:w-14 group-data-receipt/form:flex-col group-data-receipt/form:gap-0 group-data-receipt/form:border-border group-data-receipt/form:bg-card group-data-receipt/form:px-0 group-data-receipt/form:text-xs group-data-receipt/form:text-foreground"
+
+templ categoryTrigger(category domain.Category) {
+	@tabs.Trigger(tabs.TriggerProps{
+		Value: string(category),
+		Class: "h-14 flex-col gap-0 bg-card px-0 data-active:border-primary data-active:bg-primary/20 dark:data-active:border-primary dark:data-active:bg-primary/20",
+		Attributes: templ.Attributes{
+			"data-category-label": format.CategoryLabel(category),
+			"data-choice-label":   format.Category(category),
+		},
+	}) {
+		<span aria-hidden="true" class="text-lg leading-6">{ format.CategoryEmoji(category) }</span>
+		<span>{ format.CategoryLabel(category) }</span>
+	}
+}
+
 // cameraButton stays hidden unless camera.ts finds a client whose file picker cannot reach the camera.
-templ cameraButton(id string, text string) {
-	<button
-		type="button"
-		id={ id }
-		data-camera-button
-		class="hidden cursor-pointer items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-border bg-primary text-primary-foreground transition-all shadow-sm active:scale-95"
-	>
+// again is its shorter name once a receipt is scanned; empty keeps text.
+templ cameraButton(id string, text string, again string, class string) {
+	<button type="button" id={ id } data-camera-button class={ "hidden", strings.ReplaceAll(photoButtonClass, "inline-flex ", ""), "border-primary bg-primary text-primary-foreground", class }>
 		<span aria-hidden="true" class="inline-flex">
-			@icon.Camera(icon.Props{Size: 14})
+			@icon.Camera(icon.Props{Size: 18})
 		</span>
-		<span>{ text }</span>
+		if again == "" {
+			<span>{ text }</span>
+		} else {
+			<span class="group-data-receipt/form:hidden">{ text }</span>
+			<span class="hidden group-data-receipt/form:inline">{ again }</span>
+		}
 	</button>
 }
 
@@ -423,7 +452,8 @@ templ numpadKeyIcon(key string, label string) {
 		aria-label={ label }
 		class="bg-muted hover:bg-muted/70 active:scale-[0.93] rounded-lg h-12 inline-flex items-center justify-center text-foreground transition-all"
 	>
-		<span aria-hidden="true" class="inline-flex">@icon.Delete(icon.Props{Size: 20})
-</span>
+		<span aria-hidden="true" class="inline-flex">
+			@icon.Delete(icon.Props{Size: 20})
+		</span>
 	</button>
 }
