@@ -46,7 +46,7 @@ task run
 | `/today` | Today by category |
 | `/summary` | Balances and transfers |
 | `/rate` | Exchange rates |
-| `/edit` | Edit recent expenses |
+| `/edit` | Edit recent expenses; a line such as `拉麵 1200` typed meanwhile still gets its own card, and one typed as the new name is asked about |
 | `/tz` | Set timezone; without one, a JPY trip uses Asia/Tokyo and any other Asia/Taipei |
 | *text* | `拉麵 1200` or `計程車 ¥2,300` in a private chat gets the same card as a receipt |
 | *photo* | Scan a receipt, sent as a photo or as an image file (JPEG, PNG, WebP or an iPhone's HEIC, up to 20 MB); photos sent together (up to 10, read three at a time) each get their own confirmation, which waits up to a day, stays to press again when filing fails, and turns into what was filed with 編輯 and 撤銷 buttons for an hour (撤銷 deletes the expenses and moves the photo to TREK's trash); a card warns when the day already has an expense, or a split receipt, of the same total; with two or more waiting, 全部整筆記 files every one whole except those with no total or a warning |

@@ -138,6 +138,10 @@ func (h *Handler) handleEditFieldCallback(c tele.Context, state *ConversationSta
 		return c.Send("❌ 已取消編輯")
 	}
 
+	if field == typedAsName || field == typedAsExpense {
+		return h.settleTypedName(c, state, field)
+	}
+
 	if field == "delete" {
 		return h.confirmEditDelete(c, state)
 	}
@@ -179,20 +183,62 @@ func (h *Handler) handleEditValue(c tele.Context, state *ConversationState, text
 	}
 
 	exp := state.EditingExpense
+	_, isExpense := parseQuickExpense(text)
 
 	switch state.EditField {
 	case "name":
+		if isExpense {
+			return h.askTypedName(c, state, text)
+		}
 		exp.Name = text
 	case "price":
 		price, ok := parseAmount(text)
 		if !ok {
+			if isExpense {
+				return c.Send("❌ 這看起來是另一筆消費。要改金額，請只打金額；要另記一筆，請先傳 /cancel")
+			}
 			return c.Send("❌ 金額格式錯誤，請輸入大於 0 的金額：")
 		}
 		exp.Price = price
 	default:
-		return c.Send("❌ 未知的欄位")
+		// A category or a payment method is picked with a button.
+		return h.handleQuickExpense(c, text)
 	}
 
+	return h.saveEdit(c, state, "更新失敗")
+}
+
+// The answers to askTypedName.
+const (
+	typedAsName    = "typed_name"
+	typedAsExpense = "typed_expense"
+)
+
+// askTypedName asks what a line such as "拉麵 1200" is, typed where a new name
+// was asked for: "7-11 2 號店" is a name too, so neither reading is safe to assume.
+func (h *Handler) askTypedName(c tele.Context, state *ConversationState, text string) error {
+	state.TypedName = text
+	keyboard := &tele.ReplyMarkup{}
+	keyboard.Inline(
+		keyboard.Row(keyboard.Data("📝 改成這個名稱", "edit_field", typedAsName)),
+		keyboard.Row(keyboard.Data("➕ 另外記一筆", "edit_field", typedAsExpense)),
+	)
+	return c.Send(fmt.Sprintf("「%s」是「%s」的新名稱，還是另一筆消費？", text, state.EditingExpense.Name), keyboard)
+}
+
+func (h *Handler) settleTypedName(c tele.Context, state *ConversationState, answer string) error {
+	if state == nil || state.EditingExpense == nil || state.TypedName == "" {
+		return c.Respond(&tele.CallbackResponse{Text: "會話已過期，請重新開始"})
+	}
+	text := state.TypedName
+	state.TypedName = ""
+
+	if answer == typedAsExpense {
+		h.convManager.ClearState(c.Sender().ID)
+		_ = c.Respond(&tele.CallbackResponse{})
+		return h.showQuickExpense(c, text)
+	}
+	state.EditingExpense.Name = text
 	return h.saveEdit(c, state, "更新失敗")
 }
 

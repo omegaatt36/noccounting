@@ -149,10 +149,10 @@ func (h *Handler) handleText(c tele.Context) error {
 		return h.handleReceiptValue(c, state, text)
 
 	case StepNone, StepEditSelect, StepEditField:
-		return nil
 	}
 
-	return nil
+	// Nothing typed is being waited for, only a button, so the line stands for itself.
+	return h.handleQuickExpense(c, text)
 }
 
 func (h *Handler) handleCallback(c tele.Context) error {
