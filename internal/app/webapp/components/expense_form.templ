@@ -281,6 +281,10 @@ templ ExpenseForm() {
 		<section id="receipt-lines" aria-label="收據品項" class="hidden">
 			<div id="assign-head" class="sticky top-0 z-10 flex items-center border-b border-border bg-background"></div>
 			<ul id="assign-lines"></ul>
+			<div class="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+				<span>讀錯了？點品項就能改</span>
+				<button type="button" id="add-line-btn" class="min-h-11 shrink-0 px-2 text-sm text-primary">＋ 加品項</button>
+			</div>
 			<p id="assign-note" class="hidden pt-2 text-xs text-muted-foreground"></p>
 			<div
 				id="assign-totals"

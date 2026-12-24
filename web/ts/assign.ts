@@ -4,6 +4,7 @@
 // someone's, the server spreads tax and discounts over the lines and writes the
 // split to TREK as a receipt split, each person's amount worked out as TREK does.
 import { symbol } from "./api.js";
+import { refreshSplitOffer } from "./fields.js";
 import { arrange, payerName, refreshOverview, tapFeedback } from "./overview.js";
 
 const $ = (id: string) => document.getElementById(id);
@@ -82,6 +83,20 @@ export function gapNote(lines: AssignLine[], total: number, currency: string, sp
   return split ? `品項加總比合計少 ${amount}，會另外記一筆` : `品項加總比合計少 ${amount}，這部分由大家平分`;
 }
 
+// tooMuch says why the lines cannot be given out: they come to so much more than
+// the total that one was probably misread.
+export function tooMuch(lines: AssignLine[], total: number): string {
+  const sum = lines.reduce((acc, line) => acc + Math.max(0, line.price), 0);
+  if (!(total > 0) || sum <= total || gapIsSpread(sum, total)) return "";
+  return "可能有價格讀錯了，點品項就能改；改對後才能分給每個人";
+}
+
+// typedPrice reads a line's price as typed, "¥1,200" included, or null when it is not one yet.
+export function typedPrice(text: string): number | null {
+  const price = parseInt(text.normalize("NFKC").replace(/[^\d]/g, ""), 10);
+  return price > 0 && price <= 1e12 ? price : null;
+}
+
 // nextOwner is whose a line is after a press on person: theirs, or everyone's
 // again when it already was theirs.
 export function nextOwner(owner: string | null, person: string): string | null {
@@ -109,6 +124,11 @@ export function withOwners(lines: AssignLine[], owners: (string | null)[]): Assi
 
 let lines: AssignLine[] = [];
 let owners: (string | null)[] = [];
+// The line whose name and price are open to be corrected, and what was typed as
+// its price: a line drawn again while it is typed keeps a half-typed one.
+let editing: { index: number; price: string } | null = null;
+// corrected says a line was changed by hand, which makes the gap to the total worth showing.
+let corrected = false;
 
 function members(): Member[] {
   return Array.from(
@@ -134,12 +154,15 @@ function splitting(): boolean {
 
 // The lines go up with their owners, and assign says whether any has one: a
 // receipt everyone shares is an ordinary expense, which can still be edited here.
-function writeItems(offered: boolean): void {
+function writeItems(offered = assignOffer(lines, formTotal()) > 0): void {
   const assigned = offered && !splitting() && owners.some((owner) => owner !== null);
   const flag = $("assign-input") as HTMLInputElement | null;
   if (flag) flag.value = assigned ? "1" : "";
   const field = $("receipt-items") as HTMLInputElement | null;
-  if (field && lines.length > 0) field.value = JSON.stringify(withOwners(lines, owners));
+  const priced = withOwners(lines, owners).filter((line) => line.price > 0);
+  if (field && (lines.length > 0 || corrected)) {
+    field.value = priced.length > 0 ? JSON.stringify(priced) : "";
+  }
 }
 
 // More people than this have no room for a column each on a phone, and get a menu on each line.
@@ -186,12 +209,112 @@ function ownerMenu(label: string, first: string, people: Member[], current: stri
   return select;
 }
 
+// lineEditor stands in for a line's row while its name and price are corrected.
+// What is typed counts at once, so the form can be filed with it still open.
+function lineEditor(index: number, draft: { price: string }): HTMLLIElement {
+  const line = lines[index]!;
+  const row = element("li", "space-y-2 border-b border-border py-2 text-sm text-foreground");
+  const inputClass = "h-11 min-w-0 rounded-md border border-input bg-card px-3 text-base outline-none focus-visible:border-ring";
+
+  const name = element("input", `${inputClass} flex-1`);
+  name.id = "line-name";
+  name.type = "text";
+  name.placeholder = "品項名稱";
+  name.setAttribute("aria-label", "品項名稱");
+  name.value = line.name_zh || line.name;
+  name.addEventListener("input", () => {
+    line.name = name.value.trim() || "品項";
+    delete line.name_zh;
+    corrected = true;
+    writeItems();
+  });
+
+  const price = element("input", `${inputClass} w-28 text-right tabular-nums`);
+  price.id = "line-price";
+  price.type = "text";
+  price.inputMode = "numeric";
+  price.placeholder = "金額";
+  price.setAttribute("aria-label", "品項金額");
+  price.value = draft.price;
+  price.addEventListener("input", () => {
+    draft.price = price.value;
+    const typed = typedPrice(price.value);
+    if (typed === null) return;
+    line.price = typed;
+    corrected = true;
+    writeItems();
+    renderSums();
+  });
+
+  for (const input of [name, price]) {
+    input.autocomplete = "off";
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      // Enter would file the form.
+      e.preventDefault();
+      closeEditor();
+    });
+  }
+
+  const fields = element("div", "flex gap-2");
+  fields.append(name, price);
+  const buttons = element("div", "flex justify-between");
+  buttons.append(
+    pressable("min-h-11 px-2 text-destructive", "remove", "刪除這個品項", () => removeLine(index)),
+    pressable("min-h-11 px-3 font-medium text-primary", "done", "改好了", closeEditor),
+  );
+  buttons.children[0]!.textContent = "刪除";
+  buttons.children[1]!.textContent = "完成";
+  row.append(fields, buttons);
+  return row;
+}
+
+function openEditor(index: number): void {
+  closeEditor();
+  // A line left empty was dropped by closing it, which moves the ones after it.
+  const at = Math.min(index, lines.length - 1);
+  editing = { index: at, price: lines[at]!.price > 0 ? String(lines[at]!.price) : "" };
+  render();
+  const field = $(lines[at]!.price > 0 ? "line-price" : "line-name") as HTMLInputElement | null;
+  field?.focus();
+  field?.select();
+}
+
+// closeEditor ends a correction. A new line that never got a price is dropped.
+function closeEditor(): void {
+  if (!editing) return;
+  const { index } = editing;
+  editing = null;
+  if (!(lines[index]!.price > 0)) {
+    lines.splice(index, 1);
+    owners.splice(index, 1);
+  }
+  writeItems();
+  refreshSplitOffer();
+}
+
+function removeLine(index: number): void {
+  editing = null;
+  corrected = true;
+  lines.splice(index, 1);
+  owners.splice(index, 1);
+  writeItems();
+  refreshSplitOffer();
+}
+
+function addLine(): void {
+  closeEditor();
+  lines.push({ name: "品項", price: 0 });
+  owners.push(null);
+  openEditor(lines.length - 1);
+}
+
 function render(): void {
   const people = members();
   const marks = initials(people.map((m) => m.name));
   const shared = new Set(sharedIds());
   const split = splitting();
-  const choosing = !split && people.length > 1;
+  const choosing = !split && people.length > 1 && assignOffer(lines, formTotal()) > 0;
   const columns = choosing && people.length <= maxColumns;
   const count = lines.filter((line) => line.price > 0).length;
 
@@ -216,13 +339,16 @@ function render(): void {
   const list = $("assign-lines");
   list?.replaceChildren(
     ...lines.flatMap((line, i) => {
+      if (editing?.index === i) return [lineEditor(i, editing)];
       if (!(line.price > 0)) return [];
       const owner = owners[i] ?? null;
       const name = line.name_zh || line.name;
       const row = element("li", "flex min-h-11 items-center border-b border-border text-sm text-foreground");
+      const edit = pressable("flex min-h-11 min-w-0 flex-1 items-center text-left", `${i}:edit`, `修改 ${name} ${line.price.toLocaleString()}`, () => openEditor(i));
       const nameEl = element("span", "line-clamp-2 min-w-0 flex-1 leading-tight break-words", name);
       nameEl.title = line.name;
-      row.append(nameEl, element("span", "shrink-0 px-2 text-right tabular-nums", line.price.toLocaleString()));
+      edit.append(nameEl, element("span", "shrink-0 px-2 text-right tabular-nums", line.price.toLocaleString()));
+      row.append(edit);
       if (columns) {
         people.forEach((m, column) => {
           const theirs = owner === m.id || (owner === null && shared.has(m.id));
@@ -244,10 +370,21 @@ function render(): void {
     }),
   );
 
+  renderSums();
+}
+
+// renderSums draws what follows from the lines under them: where the gap to the
+// total goes and what each person comes to.
+function renderSums(): void {
+  const people = members();
+  const split = splitting();
+  const offered = assignOffer(lines, formTotal()) > 0;
+  const choosing = !split && people.length > 1 && offered;
   const currency = ($("currency-input") as HTMLInputElement | null)?.value ?? "";
   const note = $("assign-note");
   if (note) {
-    const text = split || owners.some((owner) => owner !== null) ? gapNote(lines, formTotal(), currency, split) : "";
+    const says = split || corrected || owners.some((owner) => owner !== null);
+    const text = tooMuch(lines, formTotal()) || (offered && says ? gapNote(lines, formTotal(), currency, split) : "");
     note.textContent = text;
     note.classList.toggle("hidden", text === "");
   }
@@ -255,7 +392,7 @@ function render(): void {
   const totalsEl = $("assign-totals");
   if (totalsEl) {
     totalsEl.classList.toggle("hidden", !choosing);
-    const totals = assignTotals(lines, owners, [...shared], formTotal());
+    const totals = assignTotals(lines, owners, sharedIds(), formTotal());
     const sums = element("span", "flex flex-wrap gap-x-4");
     for (const m of people) {
       const sum = element("span", "");
@@ -289,15 +426,16 @@ function setAll(owner: string | null): void {
   render();
 }
 
-// refreshLines shows the lines for the receipt in the form now, and goes back to
-// the plain form when the lines or the total do not allow giving them out.
+// refreshLines shows the lines for the receipt in the form now. When they do not
+// fit the total they can still be corrected, but not given out to people.
 export function refreshLines(): void {
   const offered = assignOffer(lines, formTotal()) > 0;
   const scanned = lines.length > 0 || (($("receipt-token") as HTMLInputElement | null)?.value ?? "") !== "";
-  $("receipt-lines")?.classList.toggle("hidden", !offered);
-  arrange(scanned, offered);
+  const shown = lines.length > 1 || (lines.length > 0 && corrected);
+  $("receipt-lines")?.classList.toggle("hidden", !shown);
+  arrange(scanned, shown);
   writeItems(offered);
-  if (offered) render();
+  if (shown) render();
   refreshOverview();
 }
 
@@ -313,6 +451,8 @@ export function resetLines(): void {
   }
   lines = Array.isArray(parsed) ? (parsed as AssignLine[]) : [];
   owners = lines.map((line) => line.participants?.[0] ?? null);
+  editing = null;
+  corrected = false;
   refreshLines();
 }
 
@@ -323,4 +463,8 @@ export function setupLines(): void {
     $(id)?.addEventListener("change", refreshLines);
   }
   $("currency-tabs")?.addEventListener("click", refreshLines);
+  $("add-line-btn")?.addEventListener("click", () => {
+    addLine();
+    tapFeedback();
+  });
 }

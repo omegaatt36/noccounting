@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignOffer, assignTotals, gapNote, initials, nextOwner, withOwners } from "../../internal/app/webapp/static/assign.js";
+import { assignOffer, assignTotals, gapNote, initials, nextOwner, tooMuch, typedPrice, withOwners } from "../../internal/app/webapp/static/assign.js";
 
 const drugstore = [
   { name: "化粧水", price: 1000 },
@@ -55,4 +55,19 @@ test("pressing a person gives them the line, and pressing them again shares it",
 test("people whose names start alike get two letters", () => {
   assert.deepEqual(initials(["R", "M"]), ["R", "M"]);
   assert.deepEqual(initials(["amy", "Andy", "小美"]), ["AM", "AN", "小"]);
+});
+
+test("a price is read however it is typed, and a half-typed one is not a price", () => {
+  assert.equal(typedPrice("1200"), 1200);
+  assert.equal(typedPrice("¥1,200"), 1200);
+  assert.equal(typedPrice("１２００"), 1200);
+  assert.equal(typedPrice(""), null);
+  assert.equal(typedPrice("0"), null);
+});
+
+test("lines far over the total point at a misread price, a discount does not", () => {
+  assert.match(tooMuch(drugstore, 1400), /點品項就能改/);
+  assert.equal(tooMuch(drugstore, 1500), "");
+  assert.equal(tooMuch(drugstore, 1980), "");
+  assert.equal(tooMuch(drugstore, 0), "");
 });
