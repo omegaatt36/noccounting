@@ -16,7 +16,9 @@ type FiledReceipt struct {
 	Trip domain.Trip
 	// Expenses carry the IDs TREK gave them, with the name and amount the card showed.
 	Expenses []domain.Expense
-	FiledAt  time.Time
+	// PhotoID is the receipt photo's file on the trip, empty when there is none.
+	PhotoID string
+	FiledAt time.Time
 }
 
 // FiledReceipts keeps filed receipts under the id their card had while pending,

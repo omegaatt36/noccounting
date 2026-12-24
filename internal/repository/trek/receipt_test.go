@@ -3,6 +3,7 @@ package trek_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strconv"
 	"testing"
 
@@ -78,5 +79,31 @@ func TestAttachReceipt_KeepsTheReceiptsTheExpenseHas(t *testing.T) {
 	}
 	if put.body != `{"receipt_file_ids":[5,9]}` {
 		t.Errorf("body = %s, want the old receipt kept beside the new one", put.body)
+	}
+}
+
+func TestTrashFile_LeavesAPhotoAnExpenseStillLinks(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		linked int
+		want   bool
+	}{{"nothing links it", 6, true}, {"an expense links it", 5, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			stub.listing = listingOf(t, withReceipts(ramenItem(), map[string]any{"id": tt.linked, "url": "/api/trips/3/files/x/download"}))
+			repo := stub.repo(t, domain.CurrencyTWD, nil)
+
+			trashed, err := repo.repo.TrashFile(context.Background(), repo.trip, "5")
+			if err != nil {
+				t.Fatalf("TrashFile() error = %v", err)
+			}
+			deleted := false
+			for _, call := range stub.callsSeen() {
+				deleted = deleted || (call.method == http.MethodDelete && call.path == "/api/trips/3/files/5")
+			}
+			if trashed != tt.want || deleted != tt.want {
+				t.Errorf("trashed = %v and asked TREK = %v, want %v", trashed, deleted, tt.want)
+			}
+		})
 	}
 }

@@ -84,6 +84,10 @@ func (r *Repo) AttachReceipt(ctx context.Context, trip domain.Trip, id, fileID s
 	return r.forTrip(trip).AttachReceipt(ctx, id, fileID)
 }
 
+func (r *Repo) TrashFile(ctx context.Context, trip domain.Trip, fileID string) (bool, error) {
+	return r.forTrip(trip).TrashFile(ctx, fileID)
+}
+
 func (r *Repo) UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error) {
 	return r.forTrip(trip).UploadFile(ctx, filePath)
 }

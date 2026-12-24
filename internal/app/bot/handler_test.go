@@ -37,6 +37,8 @@ type spyAccountingRepo struct {
 	updatedExpenses   []*domain.Expense
 	deletedExpenseIDs []string
 	uploadCalls       int
+	trashErr          error
+	trashedFiles      []string
 
 	expenses   []domain.Expense
 	lastFilter expense.ExpenseFilter
@@ -100,6 +102,14 @@ func (m *spyAccountingRepo) Settlement(_ context.Context, _ domain.Trip) (*domai
 
 func (m *spyAccountingRepo) Members(_ context.Context, _ domain.Trip) ([]domain.Member, error) {
 	return []domain.Member{{ID: testBackendUserID}}, nil
+}
+
+func (m *spyAccountingRepo) TrashFile(_ context.Context, _ domain.Trip, fileID string) (bool, error) {
+	if m.trashErr != nil {
+		return false, m.trashErr
+	}
+	m.trashedFiles = append(m.trashedFiles, fileID)
+	return true, nil
 }
 
 func (m *spyAccountingRepo) UploadFile(_ context.Context, _ domain.Trip, _ string) (string, error) {
@@ -674,6 +684,10 @@ func (m *spyPartialFailRepo) Settlement(_ context.Context, _ domain.Trip) (*doma
 
 func (m *spyPartialFailRepo) Members(_ context.Context, _ domain.Trip) ([]domain.Member, error) {
 	return []domain.Member{{ID: testBackendUserID}}, nil
+}
+
+func (m *spyPartialFailRepo) TrashFile(_ context.Context, _ domain.Trip, _ string) (bool, error) {
+	return true, nil
 }
 
 func (m *spyPartialFailRepo) UploadFile(_ context.Context, _ domain.Trip, _ string) (string, error) {

@@ -199,3 +199,36 @@ func TestFiledReceipt_ASecondUndoTapSaysItIsUndone(t *testing.T) {
 		t.Errorf("the second tap edited the card %d more times, want the first tap's result kept", len(api.edited)-edits)
 	}
 }
+
+func TestUndoFiled_TakesThePhotoWithTheLastLine(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "77"}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "split")
+
+	repo.deleteErr = errors.New("trek down")
+	filedCallback(t, h, api, "undo_confirm", id)
+	if len(repo.trashedFiles) != 0 {
+		t.Fatalf("trashed %v while expenses still use the photo", repo.trashedFiles)
+	}
+
+	repo.deleteErr = nil
+	filedCallback(t, h, api, "undo_confirm", id)
+	if !slices.Equal(repo.trashedFiles, []string{"77"}) {
+		t.Errorf("trashed %v, want the receipt's photo once", repo.trashedFiles)
+	}
+	if !strings.HasSuffix(api.lastEdit(), "收據照片已移到 TREK 的垃圾桶") {
+		t.Errorf("card = %q, want it to say where the photo went", api.lastEdit())
+	}
+}
+
+func TestUndoFiled_APhotoThatStaysIsOnlyMentioned(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "77", trashErr: errors.New("no permission")}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "single")
+
+	filedCallback(t, h, api, "undo_confirm", id)
+
+	if len(repo.deletedExpenseIDs) != 1 || !strings.Contains(api.lastEdit(), "已撤銷，刪除了 1 筆") || !strings.Contains(api.lastEdit(), "還留在 TREK") {
+		t.Errorf("deleted %v and card = %q, want the undo done and the photo mentioned", repo.deletedExpenseIDs, api.lastEdit())
+	}
+}

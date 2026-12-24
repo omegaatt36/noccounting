@@ -19,7 +19,7 @@ func filedReceipt(trip domain.Trip, currency domain.Currency, result expense.Rec
 	if len(result.ExpenseIDs) != len(result.Filed) {
 		return nil
 	}
-	filed := &FiledReceipt{Trip: trip}
+	filed := &FiledReceipt{Trip: trip, PhotoID: result.ReceiptURL}
 	for i, item := range result.Filed {
 		if result.ExpenseIDs[i] == "" {
 			return nil
@@ -151,11 +151,12 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 
 	if len(kept) == 0 {
 		_ = c.Respond(&tele.CallbackResponse{Text: "已撤銷"})
-		return show(c, card, withNote(card, fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses))))
+		note := fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses)) + h.trashPhoto(ctx, filed)
+		return show(c, card, withNote(card, note))
 	}
 
 	// What could not be deleted stays undoable from the same card.
-	remaining := &FiledReceipt{Trip: filed.Trip, Expenses: kept, FiledAt: filed.FiledAt}
+	remaining := &FiledReceipt{Trip: filed.Trip, Expenses: kept, PhotoID: filed.PhotoID, FiledAt: filed.FiledAt}
 	h.filed.Restore(c.Sender().ID, id, remaining)
 
 	var sb strings.Builder
@@ -165,4 +166,22 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 	}
 	_ = c.Respond(&tele.CallbackResponse{Text: "撤銷失敗"})
 	return show(c, card, withNote(card, sb.String()), filedKeyboard(id, remaining))
+}
+
+// trashPhoto moves the photo of a receipt just undone to TREK's trash and says
+// so for the card. The expenses are gone either way, so a photo that stays is
+// only worth a line.
+func (h *Handler) trashPhoto(ctx context.Context, filed *FiledReceipt) string {
+	if filed.PhotoID == "" {
+		return ""
+	}
+	trashed, err := h.expenseService.TrashReceipt(ctx, filed.Trip, filed.PhotoID)
+	switch {
+	case err != nil:
+		slog.Warn("Failed to trash the photo of an undone receipt", "error", err, "file_id", filed.PhotoID)
+		return "\n⚠️ 收據照片沒刪掉，還留在 TREK 的檔案裡"
+	case !trashed:
+		return "\n收據照片還有其他消費在用，所以留著"
+	}
+	return "\n收據照片已移到 TREK 的垃圾桶"
 }

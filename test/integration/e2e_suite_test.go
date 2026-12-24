@@ -149,6 +149,10 @@ func (r *inMemoryAccountingRepo) Members(_ context.Context, _ domain.Trip) ([]do
 	}, nil
 }
 
+func (r *inMemoryAccountingRepo) TrashFile(_ context.Context, _ domain.Trip, _ string) (bool, error) {
+	return true, nil
+}
+
 func (r *inMemoryAccountingRepo) UploadFile(_ context.Context, _ domain.Trip, _ string) (string, error) {
 	return "https://example.com/receipt.jpg", nil
 }
