@@ -22,7 +22,7 @@ async function bootstrap(result, options = {}) {
     setupNumpad: () => calls.push("numpad"),
     restoreDefaults() {}, updateExchangeRateVisibility() {}, fetchExchangeRate() {},
     isEditing: () => options.editing ?? false,
-    tripId: () => "3", tripCurrency: () => "TWD",
+    tripId: () => "3", tripCurrency: () => "TWD", putBackForm() {},
   };
   const module = new vm.SourceTextModule(await readFile("internal/app/webapp/static/app.js", "utf8"), { context });
   await module.link(() => new vm.SyntheticModule(Object.keys(functions), function () {
@@ -79,7 +79,8 @@ async function tripSwitcher(switchResult) {
     fetch: async () => ++requests === 1 ? { ok: true, status: 200, json: async () => ({ users: [], members: [], current: 3, trips: [{ id: 3, title: "Tokyo", label: "Tokyo", currency: "TWD" }, { id: 9, title: "Osaka", label: "Osaka", currency: "JPY" }] }) } : await switchResult,
   });
   const module = new vm.SourceTextModule(await readFile("internal/app/webapp/static/trips.js", "utf8"), { context });
-  await module.link(() => new vm.SyntheticModule(["apiUrl", "showView", "showToast"], function () {
+  await module.link(() => new vm.SyntheticModule(["apiUrl", "showView", "showToast", "keepForm"], function () {
+    this.setExport("keepForm", () => {});
     this.setExport("apiUrl", (path) => path);
     this.setExport("showView", (view) => views.push(view));
     this.setExport("showToast", () => views.push("toast"));

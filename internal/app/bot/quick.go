@@ -139,7 +139,8 @@ func (h *Handler) handleQuickExpense(c tele.Context, line string) error {
 	}
 
 	receipt := &PendingReceipt{
-		Trip: current,
+		Trip:         current,
+		TripCurrency: quick.Currency == "",
 		Analysis: &domain.ReceiptAnalysis{
 			Summary:  quick.Name,
 			Currency: currency,

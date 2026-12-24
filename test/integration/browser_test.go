@@ -967,6 +967,62 @@ func TestBrowserMultiTripSwitchAndScopedDefaults(t *testing.T) {
 	app.requireNoProblems()
 }
 
+// The receipt is under the wrong trip: switching brings it along, on the day it
+// has there.
+func TestBrowserSwitchingTheTripKeepsTheReceipt(t *testing.T) {
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	receipt := drugstoreReceipt()
+	receipt.Date = today.AddDate(0, 0, -30)
+	app := newBrowserApp(t, appOptions{
+		analyzer: browserReceiptAnalyzer{analysis: receipt},
+		// The trip under way is the one the page opens on.
+		extraTrips: []domain.Trip{
+			{ID: 30, Title: "溪頭", Currency: domain.CurrencyTWD, StartDate: today.AddDate(0, 0, -2), EndDate: today.AddDate(0, 0, 2)},
+			{ID: 20, Title: "大阪", Currency: domain.CurrencyJPY, StartDate: receipt.Date.AddDate(0, 0, -1), EndDate: receipt.Date.AddDate(0, 0, 1)},
+		},
+	})
+	app.open()
+	app.waitReady()
+	assert.Equal(t, "30", app.text(`document.body.dataset.tripId`))
+	// A picture the browser can draw, for the small one beside the amount.
+	app.run(chromedp.Evaluate[chromedp.Void](`(() => {
+		const canvas = document.createElement("canvas");
+		canvas.width = 60;
+		canvas.height = 90;
+		canvas.getContext("2d").fillRect(0, 0, 60, 90);
+		canvas.toBlob((blob) => {
+			const dt = new DataTransfer();
+			dt.items.add(new File([blob], "receipt.png", { type: "image/png" }));
+			const input = document.getElementById("receipt-file-input");
+			input.files = dt.files;
+			input.dispatchEvent(new Event("change", { bubbles: true }));
+		});
+	})()`))
+	app.waitFor("word that the day does not fit", app.visible("#day-note"))
+	app.waitFor("the photo", app.visible("#scan-photo"))
+	app.click(`[data-assign="0:8"]`)
+
+	app.run(chromedp.Evaluate[chromedp.Void](`(() => {
+		const sel = document.getElementById("trip-select");
+		sel.value = "20";
+		sel.dispatchEvent(new Event("change", { bubbles: true }));
+	})()`))
+	app.waitFor("trip 20 to load", `document.body.dataset.tripId === "20" && document.body.dataset.appReady === "true"`)
+	app.waitFor("the receipt again", app.visible("#receipt-lines"))
+	app.waitFor("the receipt's own day", `document.getElementById("date-input").value === `+strconv.Quote(receipt.Date.Format(time.DateOnly)))
+	assert.False(t, app.flag(app.visible("#day-note")))
+	assert.Equal(t, "16500", app.text(`document.getElementById("price").value`))
+	assert.Equal(t, "true false", app.text(`["0:8", "0:9"].map((key) => document.querySelector('[data-assign="' + key + '"]').getAttribute("aria-pressed")).join(" ")`))
+	app.waitFor("the photo", app.visible("#scan-photo"))
+
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝店"))
+	require.Equal(t, 1, app.expenseCount())
+	assert.True(t, app.expenseAt(0).ShoppedAt.Equal(receipt.Date))
+	assert.NotEmpty(t, app.expenseAt(0).ReceiptURL)
+	app.requireNoProblems()
+}
+
 func TestBrowserParticipantsValidationAndSplit(t *testing.T) {
 	app := newBrowserApp(t, appOptions{})
 	app.open()

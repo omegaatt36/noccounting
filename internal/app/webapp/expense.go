@@ -434,7 +434,7 @@ func (h *Handler) attachReceipt(ctx context.Context, trip domain.Trip, token str
 		return ""
 	}
 
-	image, fileID, found := h.receipts.get(token)
+	image, fileID, found := h.receipts.get(token, trip.ID)
 	if !found {
 		return "\n⚠️ 收據圖片已過期，沒有附上"
 	}
@@ -444,7 +444,7 @@ func (h *Handler) attachReceipt(ctx context.Context, trip domain.Trip, token str
 			slog.Warn("Failed to upload the receipt image; saving the expense without it", "error", err)
 			return "\n⚠️ 收據圖片上傳失敗，沒有附上"
 		}
-		h.receipts.setFile(token, fileID)
+		h.receipts.setFile(token, trip.ID, fileID)
 	}
 	expense.ReceiptURL = fileID
 	return ""
@@ -580,6 +580,8 @@ type analyzeReceiptResponse struct {
 	Method   domain.PaymentMethod `json:"method,omitempty"`
 	// ShoppedAt is the plausible day printed on the receipt, YYYY-MM-DD, or empty.
 	ShoppedAt string `json:"shopped_at,omitempty"`
+	// ReceiptDay is the day as printed, plausible or not: another trip may make it right.
+	ReceiptDay string `json:"receipt_day,omitempty"`
 	// DayNote says why the form is at today instead of the receipt's own day.
 	DayNote      string            `json:"day_note,omitempty"`
 	ReceiptToken string            `json:"receipt_token,omitempty"`
@@ -675,13 +677,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("Failed to resolve the trip of a scanned receipt; checking its day without it", "error", err)
 		selected = domain.Trip{}
 	}
-	var shoppedAt string
-	now := h.nowFor(r, caller, selected)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	day := expense.ReceiptDay(analysis, selected, today)
-	if !analysis.Date.IsZero() && day.Equal(analysis.Date) {
-		shoppedAt = day.Format(time.DateOnly)
-	}
+	shoppedAt, dayNote := h.scannedDay(r, caller, selected, analysis)
 
 	var wireItems []receiptItemWire
 	for _, item := range analysis.Items {
@@ -700,10 +696,58 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		Category:     analysis.Category,
 		Method:       analysis.PaymentMethod,
 		ShoppedAt:    shoppedAt,
-		DayNote:      format.ReceiptDayNote(analysis, day),
+		ReceiptDay:   dateOnly(analysis.Date),
+		DayNote:      dayNote,
 		ReceiptToken: h.receipts.put(imgBytes),
 		ReceiptItems: wireItems,
 	})
+}
+
+// scannedDay is the day to file a scanned receipt under on the trip, empty when
+// the form should stay at today, and the note that says why it does.
+func (h *Handler) scannedDay(r *http.Request, caller int64, selected domain.Trip, analysis *domain.ReceiptAnalysis) (shoppedAt, note string) {
+	now := h.nowFor(r, caller, selected)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	day := expense.ReceiptDay(analysis, selected, today)
+	if day.Equal(analysis.Date) {
+		shoppedAt = dateOnly(day)
+	}
+	return shoppedAt, format.ReceiptDayNote(analysis, day)
+}
+
+func dateOnly(day time.Time) string {
+	if day.IsZero() {
+		return ""
+	}
+	return day.Format(time.DateOnly)
+}
+
+// handleReceiptDay answers which day a receipt already scanned goes under on the
+// trip the form was switched to; printed is the receipt's own, empty when unread.
+func (h *Handler) handleReceiptDay(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.requireAuth(w, r)
+	if !ok {
+		return
+	}
+	var printed time.Time
+	if raw := r.FormValue("printed"); raw != "" {
+		var err error
+		if printed, err = time.Parse(time.DateOnly, raw); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid day")
+			return
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	selected, err := h.tripFor(ctx, r)
+	if err != nil {
+		slog.Error("Failed to resolve the trip of a scanned receipt", "error", err)
+		writeJSONError(w, http.StatusNotFound, "trip not found")
+		return
+	}
+	shoppedAt, note := h.scannedDay(r, caller, selected, &domain.ReceiptAnalysis{Date: printed})
+	writeJSON(w, http.StatusOK, map[string]string{"shopped_at": shoppedAt, "day_note": note})
 }
 
 // handleFindDuplicate answers whether the receipt in the form looks filed

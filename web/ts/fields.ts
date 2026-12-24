@@ -91,6 +91,8 @@ export function clearFields(): void {
   if (price) price.value = "";
   if (receiptToken) receiptToken.value = "";
   if (receiptItems) receiptItems.value = "";
+  const receiptDay = $("receipt-day") as HTMLInputElement | null;
+  if (receiptDay) receiptDay.value = "";
   offerSplit(0);
   void showScanPhoto(null);
   resetLines();

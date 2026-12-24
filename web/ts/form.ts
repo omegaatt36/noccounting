@@ -158,13 +158,11 @@ interface Scan {
   category?: string;
   method?: string;
   shopped_at?: string;
+  receipt_day?: string;
   day_note?: string;
   receipt_token?: string;
   receipt_items?: unknown[];
 }
-
-// The day the last scan set, so the next one knows it was not picked by hand.
-let scannedDay = "";
 
 // showScan fills the form with a scanned receipt. What this receipt does not say
 // is not left over from the one it replaces.
@@ -194,9 +192,11 @@ function showScan(data: Scan, photo: Blob): void {
   if (data.category) selectTab("category-tabs", data.category);
   if (data.method) selectTab("method-tabs", data.method);
 
-  const day = data.shopped_at || (field("date-input")?.value === scannedDay ? formatDate(new Date()) : "");
+  // A day the last scan set was not picked by hand, so it goes with that receipt.
+  const printed = field("receipt-day");
+  const day = data.shopped_at || (field("date-input")?.value === printed?.value ? formatDate(new Date()) : "");
   if (day) setDate(day);
-  scannedDay = data.shopped_at || "";
+  if (printed) printed.value = data.receipt_day ?? "";
   // The note says the form is at today, which a day picked by hand before the scan is not.
   noteScannedDay(field("date-input")?.value === formatDate(new Date()) ? (data.day_note ?? "") : "");
 

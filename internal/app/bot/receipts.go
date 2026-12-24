@@ -21,8 +21,16 @@ const (
 
 // PendingReceipt is a read receipt waiting for its sender to choose how to file it.
 type PendingReceipt struct {
-	ID       string
-	Trip     domain.Trip
+	ID   string
+	Trip domain.Trip
+	// CanMove is set when there is another trip to file it under, and FitsTrip
+	// names one whose days hold the receipt's day when Trip's do not.
+	CanMove  bool
+	FitsTrip string
+	// TripCurrency is set for a typed line that named no currency, whose amount
+	// is in the trip's whichever trip that is.
+	TripCurrency bool
+
 	Analysis *domain.ReceiptAnalysis
 	Image    []byte
 	// ReceiptURL is Image once uploaded, kept from a filing that failed after it.

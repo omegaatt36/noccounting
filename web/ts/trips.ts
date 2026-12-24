@@ -1,5 +1,6 @@
 import { apiUrl } from "./api.js";
 import { showView } from "./auth.js";
+import { keepForm } from "./trip-switch.js";
 import { showToast } from "./toast.js";
 import type { TelegramContext } from "./telegram.js";
 
@@ -100,6 +101,7 @@ function renderTrips(ctx: TelegramContext, data: Bootstrap): void {
         body: new URLSearchParams({ trip_id: select.value }),
       });
       if (!response.ok) throw new Error(`Trip selection failed: ${response.status}`);
+      keepForm(select.value);
       window.location.reload();
     } catch (error) {
       select.value = previousId;

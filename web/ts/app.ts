@@ -7,6 +7,7 @@ import { isEditing } from "./fields.js";
 import { updateExchangeRateVisibility } from "./exchange-rate.js";
 import { setupNumpad } from "./numpad.js";
 import { loadBootstrap } from "./trips.js";
+import { putBackForm } from "./trip-switch.js";
 import { tripId } from "./api.js";
 import "./navigation.js";
 import "./views.js";
@@ -105,6 +106,7 @@ async function start(): Promise<void> {
   setupEdit(ctx);
   setupNumpad(ctx);
   await restoreDefaults(updateExchangeRateVisibility);
+  putBackForm(ctx);
   showView("app");
 }
 
