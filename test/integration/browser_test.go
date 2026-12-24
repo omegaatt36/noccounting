@@ -705,6 +705,61 @@ func TestBrowserGivesReceiptLinesToPeople(t *testing.T) {
 	app.requireNoProblems()
 }
 
+// A price misread high enough makes the lines pass the total, which used to
+// hide them; corrected, they can be given out again.
+func TestBrowserCorrectsAMisreadLine(t *testing.T) {
+	receipt := &domain.ReceiptAnalysis{
+		Summary: "藥妝店", Total: 1980, Currency: domain.CurrencyJPY, Category: domain.CategoryShopping,
+		PaymentMethod: domain.PaymentMethodCash,
+		Items:         []domain.ReceiptItem{{Name: "化粧水", Price: 7000}, {Name: "目薬", Price: 500}, {Name: "読み違い", Price: 40}},
+	}
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: receipt}})
+	app.open()
+	app.waitReady()
+	app.scanReceipt()
+	app.waitFor("the lines", app.visible("#receipt-lines"))
+	assert.Contains(t, app.text(`document.getElementById("assign-note").textContent`), "可能有價格讀錯")
+	assert.False(t, app.flag(app.visible(`[data-assign="0:8"]`)), "lines that do not fit the total are not given out")
+
+	typeInto := func(id, value string) {
+		app.run(chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`(() => {
+			const field = document.getElementById(%q);
+			field.value = %q;
+			field.dispatchEvent(new Event("input", { bubbles: true }));
+		})()`, id, value)))
+	}
+
+	app.click(`[data-assign="0:edit"]`)
+	app.waitFor("the line's price", app.visible("#line-price"))
+	assert.Equal(t, "7000", app.text(`document.getElementById("line-price").value`))
+	typeInto("line-price", "1000")
+	app.run(chromedp.SendKeys(chromedp.CSS("#line-price"), kb.Enter))
+	app.waitFor("the people beside the lines", app.visible(`[data-assign="0:8"]`))
+	assert.Equal(t, 0, app.expenseCount(), "Enter closes the line and does not file the form")
+
+	app.click(`[data-assign="2:edit"]`)
+	app.click(`[data-assign="remove"]`)
+	app.waitFor("the line to go", `document.querySelectorAll("#assign-lines li").length === 2`)
+	app.click(`[data-assign="1:9"]`)
+
+	app.click("#add-line-btn")
+	app.waitFor("the new line", app.visible("#line-name"))
+	typeInto("line-name", "マスク")
+	typeInto("line-price", "¥300")
+	assert.Contains(t, app.text(`document.getElementById("assign-note").textContent`), "稅金等 ¥180")
+
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝店"))
+	require.Equal(t, 1, app.expenseCount())
+	var got []string
+	for _, line := range app.expenseAt(0).ReceiptItems {
+		got = append(got, fmt.Sprint(line.Name, line.Price, line.ParticipantIDs))
+	}
+	assert.Equal(t, []string{"化粧水1100 []", "目薬550 [9]", "マスク330 []"}, got, "a line still open when the form is sent counts")
+	assert.False(t, app.flag(app.visible("#receipt-lines")))
+	app.requireNoProblems()
+}
+
 func TestBrowserSplitsAReceiptIntoExpenses(t *testing.T) {
 	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: drugstoreReceipt()}})
 	app.open()
@@ -764,6 +819,11 @@ func TestBrowserFormFitsAPhone(t *testing.T) {
 	app.scanReceipt()
 	app.waitFor("the lines", app.visible("#receipt-lines"))
 	assert.Empty(t, misplaced(), "a scanned receipt")
+	app.click(`[data-assign="1:edit"]`)
+	app.waitFor("the line's fields", app.visible("#line-price"))
+	assert.Empty(t, misplaced(), "a line being corrected")
+	app.click(`[data-assign="done"]`)
+	app.waitFor("the line to close", `!document.getElementById("line-price")`)
 	app.click("#details-toggle")
 	app.waitFor("the details", app.visible("#details"))
 	assert.Empty(t, misplaced(), "a scanned receipt, everything open")
