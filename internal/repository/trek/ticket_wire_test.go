@@ -147,7 +147,7 @@ func TestCreateExpense_GivesEveryLineTheExpensesParticipants(t *testing.T) {
 			stub := newCreateStub(t)
 			repo := stub.repo(t, domain.CurrencyTWD, nil)
 			expense := withExpense(func(e *domain.Expense) {
-				e.ReceiptItems = []domain.ReceiptItem{{Name: "滷蛋", Price: 100}}
+				e.ReceiptItems = []domain.ReceiptItem{{Name: "滷蛋", Price: 1200}}
 				e.ParticipantIDs = tt.participants
 			})
 
@@ -156,12 +156,56 @@ func TestCreateExpense_GivesEveryLineTheExpensesParticipants(t *testing.T) {
 			}
 
 			fields := body(t, oneCreate(t, stub))
-			want := `{"items":[{"name":"滷蛋","price":"100","parts":` + tt.wantParts + `}]}`
+			want := `{"items":[{"name":"滷蛋","price":"1200","parts":` + tt.wantParts + `}]}`
 			if got := fields["ticket_json"]; got != want {
 				t.Errorf("create body ticket_json = %#v, want %s", got, want)
 			}
 			if got, _ := fields["member_ids"].([]any); !reflect.DeepEqual(got, tt.wantMembers) {
 				t.Errorf("create body member_ids = %#v, want %#v, the ids the lines carry", fields["member_ids"], tt.wantMembers)
+			}
+		})
+	}
+}
+
+// TREK's editor takes the total of a receipt from its lines, so they have to
+// come to what was paid, whatever the paper prints as line prices.
+func TestCreateExpense_ASharedReceiptsLinesAddUpToTheTotal(t *testing.T) {
+	tests := []struct {
+		name  string
+		lines []domain.ReceiptItem
+		want  string
+	}{
+		{
+			"tax added after the lines",
+			[]domain.ReceiptItem{{Name: "化粧水", Price: 1000}, {Name: "目薬", Price: 91}},
+			`{"items":[{"name":"化粧水","price":"1100","parts":[8]},{"name":"目薬","price":"100","parts":[8]}]}`,
+		},
+		{
+			"lines the model did not read",
+			[]domain.ReceiptItem{{Name: "化粧水", Price: 700}},
+			`{"items":[{"name":"化粧水","price":"700","parts":[8]},{"name":"稅金／服務費等","price":"500","parts":[8]}]}`,
+		},
+		{
+			"lines far over the total",
+			[]domain.ReceiptItem{{Name: "化粧水", Price: 2000}, {Name: "目薬", Price: 400}},
+			`{"items":[{"name":"化粧水","price":"1000","parts":[8]},{"name":"目薬","price":"200","parts":[8]}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			repo := stub.repo(t, domain.CurrencyTWD, nil)
+			expense := withExpense(func(e *domain.Expense) { e.ReceiptItems = tt.lines })
+
+			if err := repo.CreateExpense(context.Background(), expense); err != nil {
+				t.Fatalf("CreateExpense() error = %v", err)
+			}
+			sent := body(t, oneCreate(t, stub))
+			if got := ticketTotal(t, sent["ticket_json"]); got != 1200 {
+				t.Errorf("lines add up to %v, want the total 1200", got)
+			}
+			if sent["ticket_json"] != tt.want {
+				t.Errorf("ticket_json = %v, want %s", sent["ticket_json"], tt.want)
 			}
 		})
 	}
@@ -250,6 +294,22 @@ func TestUpdateExpense_WritesTheLinesAndTheRowKeepsThem(t *testing.T) {
 	}
 	if *row.TicketJSON != lunchTicket {
 		t.Errorf("the stored receipt = %s, want %s", *row.TicketJSON, lunchTicket)
+	}
+}
+
+func TestUpdateExpense_ANewTotalMovesTheLinesWithIt(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.listing = listingOf(t, map[string]any{"id": 42, "note": "PAYMENT:cash", "ticket_json": lunchTicket})
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := edited(func(e *domain.Expense) { e.ReceiptItems, e.Price = lunchLines(), 1320 })
+
+	if err := repo.UpdateExpense(context.Background(), expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
+	}
+
+	sent := body(t, oneUpdate(t, stub))
+	if got := ticketTotal(t, sent["ticket_json"]); got != 1320 {
+		t.Errorf("lines add up to %v after the edit, want the new total 1320", got)
 	}
 }
 
