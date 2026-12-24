@@ -1,7 +1,8 @@
 import { apiUrl, tripId } from "./api.js";
 import { setupCameraButton } from "./camera.js";
 import { updateExchangeRateVisibility } from "./exchange-rate.js";
-import { clearFields, editingId, selectTab, setDate, formatDate } from "./fields.js";
+import { lendForm, returnForm } from "./draft.js";
+import { clearFields, editingId, resetDayAndPeople, selectTab, setDate } from "./fields.js";
 import { restoreDefaults } from "./storage.js";
 import { refreshOverview } from "./overview.js";
 import { confirmAction, haptic } from "./telegram.js";
@@ -164,6 +165,7 @@ function fill(data: EditData): void {
 }
 
 function enterEdit(ctx: TelegramContext, data: EditData): void {
+  lendForm();
   fill(data);
   lockSplit(data.split_locked);
   setEditMode(true);
@@ -181,12 +183,11 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
 
   const rate = $("exchange-rate-input") as HTMLInputElement | null;
   if (rate) rate.value = "";
-  for (const box of document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]')) {
-    box.checked = true;
-  }
   document.querySelector(`#paid-by-select option[data-role="${ORIGINAL_PAYER}"]`)?.remove();
-  setDate(formatDate(new Date()));
+  resetDayAndPeople();
   await restoreDefaults(updateExchangeRateVisibility);
+  // Unless another expense was opened while the defaults were read.
+  if (!editingId()) returnForm(ctx);
 }
 
 async function deleteExpense(ctx: TelegramContext): Promise<void> {

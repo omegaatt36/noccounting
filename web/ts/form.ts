@@ -8,12 +8,14 @@ import {
 import { tripCurrency, tripId, appReady } from "./api.js";
 import { showToast } from "./toast.js";
 import { setupChoiceGroups } from "./a11y.js";
+import { dropDraft, whenFormIsBack } from "./draft.js";
 import {
   clearFields,
   formatDate,
   isEditing,
   refreshSplitOffer,
   renewRequestId,
+  resetDayAndPeople,
   selectTab,
   setDate,
   setMoreCategoriesExpanded,
@@ -146,6 +148,61 @@ export async function shrinkReceipt(file: File): Promise<Blob | null> {
   }
 }
 
+interface Scan {
+  success?: boolean;
+  error?: string;
+  summary?: string;
+  total?: number;
+  currency?: string;
+  category?: string;
+  method?: string;
+  shopped_at?: string;
+  receipt_token?: string;
+  receipt_items?: unknown[];
+}
+
+// The day the last scan set, so the next one knows it was not picked by hand.
+let scannedDay = "";
+
+// showScan fills the form with a scanned receipt. What this receipt does not say
+// is not left over from the one it replaces.
+function showScan(data: Scan, photo: Blob): void {
+  const field = (id: string) => $(id) as HTMLInputElement | null;
+  const token = field("receipt-token");
+  const replaces = (token?.value ?? "") !== "";
+
+  const name = field("name");
+  if (name && (data.summary || replaces)) name.value = data.summary ?? "";
+  const price = field("price");
+  if (price && (data.total || replaces)) {
+    price.value = data.total ? String(data.total) : "";
+    const display = $("numpad-display");
+    if (display) display.textContent = price.value || "0";
+  }
+
+  if (token) token.value = data.receipt_token || "";
+  const items = field("receipt-items");
+  if (items) items.value = data.receipt_items?.length ? JSON.stringify(data.receipt_items) : "";
+  void showScanPhoto(photo);
+  setDetailsOpen(false);
+  resetLines();
+  refreshSplitOffer();
+
+  if (data.currency) selectTab("currency-tabs", data.currency);
+  if (data.category) selectTab("category-tabs", data.category);
+  if (data.method) selectTab("method-tabs", data.method);
+
+  const day = data.shopped_at || (field("date-input")?.value === scannedDay ? formatDate(new Date()) : "");
+  if (day) setDate(day);
+  scannedDay = data.shopped_at || "";
+
+  validateName();
+  validatePrice();
+}
+
+// Two photos can be read at once, and the later one is the one that counts.
+let latestScan = 0;
+
 function setupReceiptUpload(ctx: TelegramContext): void {
   const receiptFileInput = document.getElementById(
     "receipt-file-input",
@@ -159,6 +216,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
   document.getElementById("price")?.addEventListener("input", refreshSplitOffer);
 
   const scan = async (file: File): Promise<void> => {
+    const mine = ++latestScan;
     scanStatus?.classList.replace("hidden", "flex");
     haptic(ctx, "impact", "medium");
 
@@ -184,67 +242,28 @@ function setupReceiptUpload(ctx: TelegramContext): void {
         body: formData,
       });
 
-      const data = await res.json();
+      const data = (await res.json()) as Scan;
+      if (mine !== latestScan) return;
       if (!res.ok || !data.success) {
         showToast("辨識失敗", data.error || "收據辨識失敗，請手動輸入");
         haptic(ctx, "notification", "error");
         return;
       }
 
-      if (data.summary) {
-        const nameEl = document.getElementById("name") as HTMLInputElement | null;
-        if (nameEl) nameEl.value = data.summary;
+      if (!whenFormIsBack(() => showScan(data, receipt))) {
+        showToast("收據辨識好了", "改完這筆後，回到記帳頁就會看到", "success");
       }
-
-      if (data.total) {
-        const priceEl = document.getElementById("price") as HTMLInputElement | null;
-        if (priceEl) {
-          priceEl.value = String(data.total);
-          const numpadDisplay = document.getElementById("numpad-display");
-          if (numpadDisplay) numpadDisplay.textContent = String(data.total);
-        }
-      }
-
-      const receiptTokenEl = document.getElementById("receipt-token") as HTMLInputElement | null;
-      if (receiptTokenEl) receiptTokenEl.value = data.receipt_token || "";
-      const receiptItemsEl = document.getElementById("receipt-items") as HTMLInputElement | null;
-      if (receiptItemsEl) {
-        receiptItemsEl.value =
-          Array.isArray(data.receipt_items) && data.receipt_items.length > 0
-            ? JSON.stringify(data.receipt_items)
-            : "";
-      }
-      void showScanPhoto(receipt);
-      setDetailsOpen(false);
-      resetLines();
-      refreshSplitOffer();
-
-      if (data.currency) {
-        selectTab("currency-tabs", data.currency);
-      }
-
-      if (data.category) {
-        selectTab("category-tabs", data.category);
-      }
-
-      if (data.method) {
-        selectTab("method-tabs", data.method);
-      }
-
-      if (typeof data.shopped_at === "string" && data.shopped_at) {
-        setDate(data.shopped_at);
-      }
-
-      validateName();
-      validatePrice();
       haptic(ctx, "notification", "success");
     } catch (err) {
       console.error("Receipt upload error:", err);
+      if (mine !== latestScan) return;
       showToast("上傳失敗", "上傳收據失敗，請稍後再試");
       haptic(ctx, "notification", "error");
     } finally {
-      scanStatus?.classList.replace("flex", "hidden");
-      receiptFileInput.value = "";
+      if (mine === latestScan) {
+        scanStatus?.classList.replace("flex", "hidden");
+        receiptFileInput.value = "";
+      }
     }
   };
 
@@ -367,6 +386,10 @@ export function setupEventListeners(ctx: TelegramContext): void {
   });
 
   if (form && submitBtn) {
+    // A filed expense can be opened while the answer is on its way, so what was
+    // sent is remembered instead of read from the form when the answer comes.
+    let sentEdit = false;
+    let sentId = "";
     form.addEventListener("submit", () => {
       ensureDefaultName();
     }, true);
@@ -379,6 +402,8 @@ export function setupEventListeners(ctx: TelegramContext): void {
         submitBtn.querySelector(".btn-loading")?.classList.add("hidden");
         return;
       }
+      sentEdit = isEditing();
+      sentId = ($("request-id") as HTMLInputElement | null)?.value ?? "";
       (submitBtn as HTMLButtonElement).disabled = true;
       submitBtn.querySelector(".btn-text")?.classList.add("hidden");
       submitBtn.querySelector(".btn-loading")?.classList.remove("hidden");
@@ -399,11 +424,14 @@ export function setupEventListeners(ctx: TelegramContext): void {
       if (status >= 200 && status < 300 && success) {
         haptic(ctx, "notification", "success");
         document.dispatchEvent(new CustomEvent("expense-saved"));
-        if (isEditing()) {
+        if (sentEdit) {
           document.dispatchEvent(new CustomEvent("expense-edited"));
+        } else if (isEditing()) {
+          dropDraft(sentId);
         } else {
           saveDefaults();
           clearFields();
+          resetDayAndPeople();
           $("name")?.focus();
         }
       } else {
@@ -411,7 +439,7 @@ export function setupEventListeners(ctx: TelegramContext): void {
         // A 2xx answer carries its own error toast. Anything else was never
         // swapped in, so without this the form would just sit there.
         if (status < 200 || status >= 300) {
-          showToast(isEditing() ? "儲存失敗" : "新增失敗", failureMessage(status));
+          showToast(sentEdit ? "儲存失敗" : "新增失敗", failureMessage(status));
         }
       }
     }) as EventListener);

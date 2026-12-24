@@ -55,6 +55,15 @@ export function setDate(value: string): void {
   refreshOverview();
 }
 
+// resetDayAndPeople goes back to today, shared by everyone: the last expense's
+// day and people are not the next one's.
+export function resetDayAndPeople(): void {
+  for (const box of document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]')) {
+    box.checked = true;
+  }
+  setDate(formatDate(new Date()));
+}
+
 export function editingId(): string {
   return ($("expense-id") as HTMLInputElement | null)?.value ?? "";
 }
