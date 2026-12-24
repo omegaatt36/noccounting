@@ -23,6 +23,7 @@ import {
 import { resetLines, setupLines } from "./assign.js";
 import { setDetailsOpen, setupOverview, showScanPhoto } from "./overview.js";
 import { setupCameraButton } from "./camera.js";
+import { noteScannedDay, setupScanNotes } from "./scan-notes.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -157,6 +158,7 @@ interface Scan {
   category?: string;
   method?: string;
   shopped_at?: string;
+  day_note?: string;
   receipt_token?: string;
   receipt_items?: unknown[];
 }
@@ -195,6 +197,8 @@ function showScan(data: Scan, photo: Blob): void {
   const day = data.shopped_at || (field("date-input")?.value === scannedDay ? formatDate(new Date()) : "");
   if (day) setDate(day);
   scannedDay = data.shopped_at || "";
+  // The note says the form is at today, which a day picked by hand before the scan is not.
+  noteScannedDay(field("date-input")?.value === formatDate(new Date()) ? (data.day_note ?? "") : "");
 
   validateName();
   validatePrice();
@@ -444,5 +448,6 @@ export function setupEventListeners(ctx: TelegramContext): void {
       }
     }) as EventListener);
   }
+  setupScanNotes(ctx);
   setupOverview(ctx);
 }

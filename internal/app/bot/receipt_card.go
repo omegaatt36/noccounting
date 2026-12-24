@@ -42,7 +42,10 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt, waiting int) (st
 	fmt.Fprintf(&sb, "\n💰 合計: %s\n", format.Money(analysis.Currency, decimal.NewFromUint64(analysis.Total)))
 	fmt.Fprintf(&sb, "📂 分類: %s\n", format.Category(analysis.Category))
 	fmt.Fprintf(&sb, "💳 付款方式: %s\n", format.PaymentLabel(analysis.PaymentMethod))
-	dayNote := receiptDayNote(analysis, day)
+	dayNote := format.ReceiptDayNote(analysis, day)
+	if dayNote != "" {
+		dayNote = "（" + dayNote + "）"
+	}
 	if receipt.DayChosen {
 		dayNote = ""
 	}
@@ -201,17 +204,6 @@ func parseDay(text string, today time.Time) (time.Time, error) {
 		return time.Time{}, errors.New("日期不能晚於今天")
 	}
 	return day, nil
-}
-
-// receiptDayNote says when the day shown is not the one printed on the receipt, so a misread day does not pass unnoticed.
-func receiptDayNote(analysis *domain.ReceiptAnalysis, day time.Time) string {
-	switch {
-	case analysis.Date.IsZero():
-		return "（讀不到收據日期，記成今天）"
-	case !analysis.Date.Equal(day):
-		return fmt.Sprintf("（收據上的 %s 不像這趟旅行的日期，記成今天）", analysis.Date.Format("2006/01/02"))
-	}
-	return ""
 }
 
 // handleReceiptCallback acts on the receipt its button names, so the buttons under
@@ -580,10 +572,8 @@ func (h *Handler) duplicateNote(userID int64, id string, trip domain.Trip, day t
 		slog.Warn("Failed to look for an earlier filing of the receipt", "error", err)
 	}
 	switch {
-	case found != nil && found.Lines > 1:
-		return fmt.Sprintf("⚠️ 這天已經有一張一樣合計的收據，拆成 %d 筆（第一筆「%s」），可能重複了", found.Lines, found.Name)
 	case found != nil:
-		return fmt.Sprintf("⚠️ 這天已經有一筆一樣金額的「%s」，可能重複了", found.Name)
+		return format.DuplicateNote(found.Name, found.Lines)
 	case h.receipts.Similar(userID, id, day, analysis.Currency, analysis.Total):
 		return "⚠️ 還有一張一樣日期和合計的收據在等確認，可能傳了兩次"
 	}

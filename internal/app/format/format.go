@@ -3,6 +3,7 @@ package format
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -155,4 +156,25 @@ func ReceiptName(r domain.ReceiptItem) string {
 		return r.Name + "（" + r.NameZH + "）"
 	}
 	return r.Name
+}
+
+// ReceiptDayNote says why a receipt is filed under day when that is not the day
+// printed on it, so a misread day does not pass unnoticed; empty when it is.
+func ReceiptDayNote(analysis *domain.ReceiptAnalysis, day time.Time) string {
+	switch {
+	case analysis.Date.IsZero():
+		return "讀不到收據日期，記成今天"
+	case !analysis.Date.Equal(day):
+		return fmt.Sprintf("收據上的 %s 不像這趟旅行的日期，記成今天", analysis.Date.Format("2006/01/02"))
+	}
+	return ""
+}
+
+// DuplicateNote warns that a receipt looks filed already: as one expense called
+// name, or split into several lines of which name is the first.
+func DuplicateNote(name string, lines int) string {
+	if lines > 1 {
+		return fmt.Sprintf("⚠️ 這天已經有一張一樣合計的收據，拆成 %d 筆（第一筆「%s」），可能重複了", lines, name)
+	}
+	return fmt.Sprintf("⚠️ 這天已經有一筆一樣金額的「%s」，可能重複了", name)
 }

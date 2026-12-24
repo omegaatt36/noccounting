@@ -141,6 +141,8 @@ templ ExpenseForm() {
 				<p id="name-error" role="alert" class="hidden text-xs text-destructive">請輸入消費名稱</p>
 			</div>
 		</div>
+		<p id="day-note" role="status" class="hidden rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground"></p>
+		<p id="duplicate-note" role="status" class="hidden rounded-lg border border-flexoki-yellow bg-card px-3 py-2 text-sm text-foreground"></p>
 		<div id="exchange-rate-section" class="overflow-hidden transition-all duration-300 ease-in-out" style="max-height: 0; opacity: 0">
 			<div data-split-lock class="flex items-center gap-2 p-1 inert:opacity-50">
 				<label for="exchange-rate-input" class="text-sm whitespace-nowrap text-muted-foreground">匯率</label>
