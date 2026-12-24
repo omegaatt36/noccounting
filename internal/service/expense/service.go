@@ -438,6 +438,25 @@ func AssignedLines(items []domain.ReceiptItem, total uint64) (lines []domain.Rec
 	}
 }
 
+// WholeLines are the priced lines of a receipt everyone shares, made to add up
+// to total the way AssignedLines does. Lines that come to far more than the
+// total are scaled down to it rather than refused: nobody's share hangs on them.
+func WholeLines(items []domain.ReceiptItem, total uint64) []domain.ReceiptItem {
+	lines, _, err := AssignedLines(items, total)
+	if !errors.Is(err, domain.ErrReceiptItemsExceedTotal) {
+		return lines
+	}
+	var sum int64
+	for _, item := range items {
+		if item.Price > 0 {
+			lines = append(lines, item)
+			sum += item.Price
+		}
+	}
+	spreadInProportion(lines, sum, int64(total)-sum)
+	return lines
+}
+
 func abs(n int64) int64 {
 	if n < 0 {
 		return -n

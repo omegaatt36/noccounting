@@ -179,7 +179,11 @@ func (r *tripRepo) newBudgetItem(ctx context.Context, e *domain.Expense) (budget
 	if err != nil {
 		return budgetItemRequest{}, err
 	}
-	lines, err := r.ticketLines(e, participants, lineParts)
+	receipt := *e
+	if lineParts == nil {
+		receipt.ReceiptItems = linesForTotal(e)
+	}
+	lines, err := r.ticketLines(&receipt, participants, lineParts)
 	if err != nil {
 		return budgetItemRequest{}, err
 	}
@@ -218,6 +222,22 @@ func (r *tripRepo) newBudgetItem(ctx context.Context, e *domain.Expense) (budget
 		body.MemberIDs = &ids
 	}
 	return body, nil
+}
+
+// linesForTotal are the lines of a receipt everyone shares, made to add up to
+// the expense's total. TREK's editor (useExpenseForm.ts, v5.3.0) opens any
+// expense that has receipt lines as a receipt and takes the total from them, so
+// lines without the tax, or from before the total was changed, would change the
+// amount the next time it is saved there. A line with no price stays for
+// ticketLines to report.
+func linesForTotal(e *domain.Expense) []domain.ReceiptItem {
+	lines := expense.WholeLines(e.ReceiptItems, e.Price)
+	for _, line := range e.ReceiptItems {
+		if line.Price <= 0 {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 func receiptFileIDs(e *domain.Expense) []int64 {
