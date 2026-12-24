@@ -13,7 +13,8 @@ import (
 )
 
 const (
-	pendingReceiptTTL = 15 * time.Minute
+	// pendingReceiptTTL lets a day's receipts be sent as they come and filed in the evening.
+	pendingReceiptTTL = 24 * time.Hour
 	// maxPendingReceipts is one Telegram album, the most photos a person sends at once.
 	maxPendingReceipts = 10
 )
@@ -24,6 +25,8 @@ type PendingReceipt struct {
 	Trip     domain.Trip
 	Analysis *domain.ReceiptAnalysis
 	Image    []byte
+	// ReceiptURL is Image once uploaded, kept from a filing that failed after it.
+	ReceiptURL string
 	// Day is the day the receipt is filed under, chosen when it was read.
 	Day time.Time
 	// DayChosen is set once the sender typed the day, so the card stops
@@ -100,6 +103,21 @@ func (p *PendingReceipts) Take(userID int64, id string) *PendingReceipt {
 	}
 	delete(pending, id)
 	return receipt
+}
+
+// Restore puts back a receipt whose filing failed, under the id its buttons
+// carry, with a full wait ahead of it.
+func (p *PendingReceipts) Restore(userID int64, receipt *PendingReceipt) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	pending := p.liveLocked(userID)
+	if pending == nil {
+		pending = make(map[string]*PendingReceipt)
+		p.byUser[userID] = pending
+	}
+	receipt.ReadAt = p.now()
+	pending[receipt.ID] = receipt
 }
 
 // IDs lists the person's waiting receipts.

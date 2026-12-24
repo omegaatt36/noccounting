@@ -3,6 +3,7 @@ package bot
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -214,5 +215,53 @@ func TestFileAll_SaysWhatItLeft(t *testing.T) {
 	}
 	if h.receipts.Count(testTelegramUserID) != 1 {
 		t.Errorf("%d waiting, want the one with no total", h.receipts.Count(testTelegramUserID))
+	}
+}
+
+func TestFileReceipt_AFailureKeepsTheCardToPressAgain(t *testing.T) {
+	repo := &spyAccountingRepo{createErr: errors.New("trek down"), uploadResult: "77"}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "single")
+
+	if !strings.HasSuffix(api.lastEdit(), "❌ 新增失敗，這張收據還在，請稍後再按一次") {
+		t.Fatalf("card became %q, want the receipt with why it failed", api.lastEdit())
+	}
+	if got := buttonData(lastMarkup(api)); !slices.Contains(got, receiptData("single", id)) {
+		t.Fatalf("buttons = %v, want 整筆記 to press again", got)
+	}
+
+	repo.createErr = nil
+	press := func(action string) {
+		t.Helper()
+		if err := h.handleReceiptCallback(newCallbackContext(api, receiptData(action, id)), receiptData(action, id)); err != nil {
+			t.Fatalf("handleReceiptCallback(%s): %v", action, err)
+		}
+	}
+	press("single")
+
+	if len(repo.createdExpenses) != 1 || !strings.HasPrefix(api.lastEdit(), "✅ 已新增消費記錄") {
+		t.Fatalf("created %d expenses and the card became %q, want it filed", len(repo.createdExpenses), api.lastEdit())
+	}
+	if repo.uploadCalls != 1 || repo.createdExpenses[0].ReceiptURL != "77" {
+		t.Errorf("uploaded %d times, filed with %q, want the photo from the first try", repo.uploadCalls, repo.createdExpenses[0].ReceiptURL)
+	}
+	if len(repo.createKeys) != 2 || repo.createKeys[0] == "" || repo.createKeys[0] != repo.createKeys[1] {
+		t.Errorf("keys = %q, want the same one for the same write", repo.createKeys)
+	}
+}
+
+func TestFileReceipt_AChangedCardIsAnotherWrite(t *testing.T) {
+	repo := &spyAccountingRepo{createErr: errors.New("trek down")}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "single")
+
+	h.receipts.Update(testTelegramUserID, id, func(r *PendingReceipt) { r.Analysis.Total++ })
+	repo.createErr = nil
+	if err := h.handleReceiptCallback(newCallbackContext(api, receiptData("single", id)), receiptData("single", id)); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(repo.createKeys) != 2 || repo.createKeys[0] == repo.createKeys[1] {
+		t.Errorf("keys = %q, want TREK not to answer the new amount with the old filing", repo.createKeys)
 	}
 }
