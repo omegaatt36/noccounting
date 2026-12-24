@@ -50,6 +50,9 @@ func (h *Handler) handleReceiptImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(image)
 }
 
+// attachReceiptTimeout bounds uploading the photo to TREK and linking it.
+const attachReceiptTimeout = 60 * time.Second
+
 type attachReceiptResponse struct {
 	Success bool   `json:"success"`
 	Error   string `json:"error,omitempty"`
@@ -63,6 +66,8 @@ func (h *Handler) handleAttachReceipt(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(attachReceiptResponse{Error: message})
 	}
+
+	extendDeadlines(w, attachReceiptTimeout)
 
 	// init_data travels in the form with the photo, so the form is read before the caller is known; the size limit bounds that.
 	r.Body = http.MaxBytesReader(w, r.Body, maxReceiptUpload)
@@ -95,7 +100,7 @@ func (h *Handler) handleAttachReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), attachReceiptTimeout)
 	defer cancel()
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
