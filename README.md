@@ -36,6 +36,7 @@ task run
 - A scanned receipt in the Mini App shows a row for each line and a column for each person: press a person to give them the line, press again to share it, or give them every line from the top of their column. With more than four people each line has a menu instead. It is filed as one expense paid by the payer, with tax or a discount on the whole receipt spread over the lines, and TREK shows it as a 收據 split with each person's amount worked out as TREK does. Such an expense's name, category, payment method and day can be edited here, and its amounts only in TREK; when one person has every line, all of it can be edited here. A receipt left shared by everyone is an ordinary expense, whose lines in TREK also carry the tax or discount so that they add up to what was paid, and 拆成 n 筆分開記 files one expense per line.
 - Send `/summary` to see who owes whom in the chat.
 - When the Mini App misreads a scanned line, press its name to correct or remove it; ＋ 加品項 adds one that was missed.
+- A receipt scanned in the Mini App is checked as the bot does: a note says when its day does not fit the trip, or when the day already has an expense of the same total.
 
 ## Commands
 

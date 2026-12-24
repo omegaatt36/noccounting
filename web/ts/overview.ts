@@ -68,6 +68,13 @@ function submitLabel(price: number, currency: string): string {
   return price > 0 ? `記一筆 ${symbol(currency)}${price.toLocaleString()}` : "新增消費";
 }
 
+let follow: () => void = () => {};
+
+// onOverview runs fn after every redraw, which follows every change to the fields.
+export function onOverview(fn: () => void): void {
+  follow = fn;
+}
+
 // refreshOverview redraws all of it from the fields. Fields set from script fire
 // no event, so whoever sets them calls this.
 export function refreshOverview(): void {
@@ -109,6 +116,7 @@ export function refreshOverview(): void {
     submit.textContent = label;
     setMainButtonText(ctx, label);
   }
+  follow();
 }
 
 export function setDetailsOpen(open: boolean): void {

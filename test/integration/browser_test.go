@@ -760,6 +760,31 @@ func TestBrowserCorrectsAMisreadLine(t *testing.T) {
 	app.requireNoProblems()
 }
 
+func TestBrowserWarnsOfAReceiptFiledBefore(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -4).Truncate(24 * time.Hour)
+	receipt := drugstoreReceipt()
+	receipt.Date = day
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: receipt}})
+	app.repo.expenses = []domain.Expense{{
+		ID: "exp-0", Name: "藥妝", Price: 16500, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.22"),
+		Category: domain.CategoryShopping, Method: domain.PaymentMethodCash, PaidByID: "8", ShoppedAt: day,
+	}}
+	app.open()
+	app.waitReady()
+	app.scanReceipt()
+	app.waitFor("the warning", app.visible("#duplicate-note"))
+	assert.Contains(t, app.text(`document.getElementById("duplicate-note").textContent`), "一樣金額的「藥妝」")
+	assert.False(t, app.flag(app.visible("#day-note")))
+
+	app.click("#details-toggle")
+	app.click("#date-today-btn")
+	app.waitFor("the warning to go with the day", `!(`+app.visible("#duplicate-note")+`)`)
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝店"))
+	assert.Equal(t, 2, app.expenseCount(), "the warning does not stand in the way")
+	app.requireNoProblems()
+}
+
 func TestBrowserSplitsAReceiptIntoExpenses(t *testing.T) {
 	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: drugstoreReceipt()}})
 	app.open()

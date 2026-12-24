@@ -579,7 +579,9 @@ type analyzeReceiptResponse struct {
 	Category domain.Category      `json:"category,omitempty"`
 	Method   domain.PaymentMethod `json:"method,omitempty"`
 	// ShoppedAt is the plausible day printed on the receipt, YYYY-MM-DD, or empty.
-	ShoppedAt    string            `json:"shopped_at,omitempty"`
+	ShoppedAt string `json:"shopped_at,omitempty"`
+	// DayNote says why the form is at today instead of the receipt's own day.
+	DayNote      string            `json:"day_note,omitempty"`
 	ReceiptToken string            `json:"receipt_token,omitempty"`
 	ReceiptItems []receiptItemWire `json:"receipt_items,omitempty"`
 	Error        string            `json:"error,omitempty"`
@@ -666,12 +668,18 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The form shows the day, so a misread one is the user's to correct; only a
-	// day that cannot be right is withheld, leaving the form at today. The trip
-	// is not known here, so the undated-trip bounds apply.
+	// day that cannot be right is withheld, leaving the form at today. Without
+	// the trip its dates cannot be checked, and the undated-trip bounds apply.
+	selected, err := h.tripFor(ctx, r)
+	if err != nil {
+		slog.Warn("Failed to resolve the trip of a scanned receipt; checking its day without it", "error", err)
+		selected = domain.Trip{}
+	}
 	var shoppedAt string
-	now := h.nowFor(r, caller, domain.Trip{})
+	now := h.nowFor(r, caller, selected)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	if day := expense.ReceiptDay(analysis, domain.Trip{}, today); !analysis.Date.IsZero() && day.Equal(analysis.Date) {
+	day := expense.ReceiptDay(analysis, selected, today)
+	if !analysis.Date.IsZero() && day.Equal(analysis.Date) {
 		shoppedAt = day.Format(time.DateOnly)
 	}
 
@@ -692,9 +700,45 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		Category:     analysis.Category,
 		Method:       analysis.PaymentMethod,
 		ShoppedAt:    shoppedAt,
+		DayNote:      format.ReceiptDayNote(analysis, day),
 		ReceiptToken: h.receipts.put(imgBytes),
 		ReceiptItems: wireItems,
 	})
+}
+
+// handleFindDuplicate answers whether the receipt in the form looks filed
+// already, as the bot's card warns; the form asks again when its day or total changes.
+func (h *Handler) handleFindDuplicate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAuth(w, r); !ok {
+		return
+	}
+	day, dayErr := time.Parse(time.DateOnly, r.FormValue("day"))
+	total, totalErr := strconv.ParseUint(r.FormValue("total"), 10, 64)
+	currency, currencyErr := domain.ParseCurrency(r.FormValue("currency"))
+	if err := errors.Join(dayErr, totalErr, currencyErr); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid receipt")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	selected, err := h.tripFor(ctx, r)
+	if err != nil {
+		slog.Error("Failed to resolve the trip to look for a duplicate", "error", err)
+		writeJSONError(w, http.StatusNotFound, "trip not found")
+		return
+	}
+	found, err := h.expenseService.FindDuplicate(ctx, selected, day, currency, total)
+	if err != nil {
+		slog.Error("Failed to look for an earlier filing of the receipt", "error", err)
+		writeJSONError(w, http.StatusInternalServerError, "failed to look for a duplicate")
+		return
+	}
+	note := ""
+	if found != nil {
+		note = format.DuplicateNote(found.Name, found.Lines)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"note": note})
 }
 
 // lineParticipants are the people one 逐項分攤 line names, blanks dropped; nil
