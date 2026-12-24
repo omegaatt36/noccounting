@@ -120,6 +120,10 @@ func (m *stubAccountingRepo) Members(_ context.Context, _ domain.Trip) ([]domain
 	return m.members, nil
 }
 
+func (m *stubAccountingRepo) TrashFile(_ context.Context, _ domain.Trip, _ string) (bool, error) {
+	return true, nil
+}
+
 func (m *stubAccountingRepo) UploadFile(_ context.Context, _ domain.Trip, _ string) (string, error) {
 	m.uploads++
 	if m.uploadErr != nil {

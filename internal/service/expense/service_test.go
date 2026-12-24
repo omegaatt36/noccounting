@@ -79,6 +79,10 @@ func (m *spyRepo) Members(_ context.Context, trip domain.Trip) ([]domain.Member,
 	return []domain.Member{{ID: "8", Name: "bob"}}, m.membersErr
 }
 
+func (m *spyRepo) TrashFile(_ context.Context, _ domain.Trip, _ string) (bool, error) {
+	return true, nil
+}
+
 func (m *spyRepo) UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error) {
 	m.opened = append(m.opened, trip)
 	if m.uploadFileFn != nil {

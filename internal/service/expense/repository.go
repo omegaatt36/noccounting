@@ -27,6 +27,9 @@ type AccountingRepo interface {
 	RecordTransfer(ctx context.Context, trip domain.Trip, transfer domain.Transfer, day time.Time) error
 	Members(ctx context.Context, trip domain.Trip) ([]domain.Member, error)
 	UploadFile(ctx context.Context, trip domain.Trip, filePath string) (string, error)
+	// TrashFile moves an uploaded file to the trip's trash and says whether it
+	// did: a file an expense still links stays where it is.
+	TrashFile(ctx context.Context, trip domain.Trip, fileID string) (bool, error)
 	// ReceiptImage is the bytes of the expense's first receipt.
 	ReceiptImage(ctx context.Context, trip domain.Trip, id string) ([]byte, error)
 	// AttachReceipt links an uploaded file to an expense, keeping the receipts it has.

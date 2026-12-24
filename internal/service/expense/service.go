@@ -110,6 +110,12 @@ func (s *Service) ReceiptImage(ctx context.Context, trip domain.Trip, id string)
 	return s.repo.ReceiptImage(ctx, trip, id)
 }
 
+// TrashReceipt moves a receipt photo no expense links any more to the trip's
+// trash, and says whether it did.
+func (s *Service) TrashReceipt(ctx context.Context, trip domain.Trip, fileID string) (bool, error) {
+	return s.repo.TrashFile(ctx, trip, fileID)
+}
+
 // AttachReceipt uploads a photo and adds it to an expense that already exists.
 func (s *Service) AttachReceipt(ctx context.Context, trip domain.Trip, id string, image []byte) error {
 	if len(image) == 0 {

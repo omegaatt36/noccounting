@@ -91,3 +91,28 @@ func (r *tripRepo) AttachReceipt(ctx context.Context, id, fileID string) error {
 	r.budgetCache.invalidate()
 	return nil
 }
+
+// TrashFile moves a file to the trip's trash in TREK, from which it can be put
+// back there, and says whether it did. A file that an expense still links stays:
+// the lines of a split receipt share one photo, and someone may have linked it
+// to another expense since.
+func (r *tripRepo) TrashFile(ctx context.Context, fileID string) (bool, error) {
+	id, err := strconv.ParseInt(strings.TrimSpace(fileID), 10, 64)
+	if err != nil || id <= 0 {
+		return false, fmt.Errorf("%q is not a TREK file id", fileID)
+	}
+	items, err := r.budgetItems(ctx)
+	if err != nil {
+		return false, fmt.Errorf("reading the TREK budget of trip %d to see what links file %d: %w", r.tripID, id, err)
+	}
+	for _, item := range items {
+		if slices.ContainsFunc(item.Receipts, func(receipt budgetItemReceipt) bool { return receipt.ID == id }) {
+			return false, nil
+		}
+	}
+	path := tripPath(r.tripID, filesPathSuffix+"/"+strconv.FormatInt(id, 10))
+	if err := r.client.do(ctx, http.MethodDelete, path, nil, nil); err != nil {
+		return false, fmt.Errorf("moving file %d of TREK trip %d to the trash: %w", id, r.tripID, err)
+	}
+	return true, nil
+}

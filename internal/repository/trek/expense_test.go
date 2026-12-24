@@ -140,6 +140,8 @@ func (s *createStub) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/trips/3/files/") && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write([]byte(s.download))
+	case strings.HasPrefix(r.URL.Path, "/api/trips/3/files/") && r.Method == http.MethodDelete:
+		writeJSON(w, http.StatusOK, `{"success":true}`)
 	case r.URL.Path == "/api/trips/3/budget/settlements" && r.Method == http.MethodPost:
 		writeJSON(w, http.StatusCreated, `{"settlement":{"id":1,"trip_id":3,"from_user_id":8,"to_user_id":3,"amount":1500}}`)
 	case strings.HasPrefix(r.URL.Path, "/api/trips/3/budget/"):
