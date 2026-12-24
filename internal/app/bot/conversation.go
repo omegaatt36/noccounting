@@ -29,6 +29,9 @@ type ConversationState struct {
 
 	EditingExpense *domain.Expense
 	EditField      string
+	// TypedName is a line typed as the new name that reads as an expense of its
+	// own, held until the person says which it is.
+	TypedName string
 
 	// ReceiptID names the pending receipt a typed value belongs to, and
 	// ReceiptCard the message that shows it, which is redrawn once the value is in.

@@ -121,6 +121,11 @@ func (h *Handler) handleQuickExpense(c tele.Context, line string) error {
 	if msg.Chat != nil && msg.Chat.Type != tele.ChatPrivate {
 		return nil
 	}
+	return h.showQuickExpense(c, line)
+}
+
+// showQuickExpense puts up the card for a line meant as an expense.
+func (h *Handler) showQuickExpense(c tele.Context, line string) error {
 	quick, ok := parseQuickExpense(line)
 	if !ok {
 		return c.Send("💡 想記一筆的話，傳「名稱 金額」就好，例如「拉麵 1200」")
