@@ -8,7 +8,7 @@ import {
 import { tripCurrency, tripId, appReady } from "./api.js";
 import { showToast } from "./toast.js";
 import { setupChoiceGroups } from "./a11y.js";
-import { dropDraft, whenFormIsBack } from "./draft.js";
+import { doneFiling, dropDraft, scanWaiting, setupWaitingScan, startFiling, whenFormIsFree } from "./draft.js";
 import {
   clearFields,
   formatDate,
@@ -206,6 +206,31 @@ function showScan(data: Scan, photo: Blob): void {
 
 // Two photos can be read at once, and the later one is the one that counts.
 let latestScan = 0;
+let scanRunning = false;
+
+// Switching the trip loads the page again, and with it goes a receipt that is
+// still being read or waits for the form. It is caught before the picker's own handler.
+function keepTripWhileScanning(evt: Event): void {
+  const select = evt.target as HTMLSelectElement;
+  if (select.id !== "trip-select" || !(scanRunning || scanWaiting())) return;
+  evt.stopPropagation();
+  select.value = tripId();
+  showToast("先不換旅行", "還有收據沒放進表單，放進去之後再換");
+}
+
+// typedSince remembers what is typed as a scan starts and answers whether an
+// expense has been typed since, or stands there with its name and its price. A photo taken in place of the receipt in the form
+// was asked for, whatever was changed on that one.
+function typedSince(): () => boolean {
+  const read = () => ["name", "price"].map((id) => ($(id) as HTMLInputElement | null)?.value.trim() ?? "");
+  const token = () => ($("receipt-token") as HTMLInputElement | null)?.value ?? "";
+  const [before, replaced] = [read(), token()];
+  return () => {
+    if (replaced !== "" && token() === replaced) return false;
+    const now = read();
+    return now.every((value) => value !== "") || now.some((value, i) => value !== "" && value !== before[i]);
+  };
+}
 
 function setupReceiptUpload(ctx: TelegramContext): void {
   const receiptFileInput = document.getElementById(
@@ -221,6 +246,8 @@ function setupReceiptUpload(ctx: TelegramContext): void {
 
   const scan = async (file: File): Promise<void> => {
     const mine = ++latestScan;
+    const blocked = typedSince();
+    scanRunning = true;
     scanStatus?.classList.replace("hidden", "flex");
     haptic(ctx, "impact", "medium");
 
@@ -254,7 +281,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
         return;
       }
 
-      if (!whenFormIsBack(() => showScan(data, receipt))) {
+      if (!whenFormIsFree(() => showScan(data, receipt), blocked) && isEditing()) {
         showToast("收據辨識好了", "改完這筆後，回到記帳頁就會看到", "success");
       }
       haptic(ctx, "notification", "success");
@@ -265,6 +292,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
       haptic(ctx, "notification", "error");
     } finally {
       if (mine === latestScan) {
+        scanRunning = false;
         scanStatus?.classList.replace("flex", "hidden");
         receiptFileInput.value = "";
       }
@@ -280,6 +308,8 @@ function setupReceiptUpload(ctx: TelegramContext): void {
 
 export function setupEventListeners(ctx: TelegramContext): void {
   setupReceiptUpload(ctx);
+  setupWaitingScan();
+  document.addEventListener("change", keepTripWhileScanning, true);
   setupLines();
   setupChoiceGroups();
 
@@ -407,6 +437,7 @@ export function setupEventListeners(ctx: TelegramContext): void {
         return;
       }
       sentEdit = isEditing();
+      if (!sentEdit) startFiling();
       sentId = ($("request-id") as HTMLInputElement | null)?.value ?? "";
       (submitBtn as HTMLButtonElement).disabled = true;
       submitBtn.querySelector(".btn-text")?.classList.add("hidden");
@@ -446,6 +477,7 @@ export function setupEventListeners(ctx: TelegramContext): void {
           showToast(sentEdit ? "儲存失敗" : "新增失敗", failureMessage(status));
         }
       }
+      if (!sentEdit) doneFiling();
     }) as EventListener);
   }
   setupScanNotes(ctx);

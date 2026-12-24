@@ -636,6 +636,53 @@ func TestBrowserEditingKeepsTheUnsavedReceipt(t *testing.T) {
 	app.requireNoProblems()
 }
 
+// A taxi typed while the receipt is read is an expense of its own: the scan
+// must not replace it, nor be cleared away with it once it is filed.
+func TestBrowserAScanWaitsForTheExpenseBeingTyped(t *testing.T) {
+	gate := gatedAnalyzer{receipts: make(chan *domain.ReceiptAnalysis, 1)}
+	app := newBrowserApp(t, appOptions{analyzer: gate, extraTrips: []domain.Trip{{ID: 20, Title: "2026 Osaka Food", Currency: domain.CurrencyJPY}}})
+	app.open()
+	app.waitReady()
+
+	app.scanReceipt()
+	app.waitFor("the scan to be running", app.visible("#scan-status"))
+	app.fillExpense("計程車", "250")
+	gate.receipts <- drugstoreReceipt()
+	app.waitFor("the offer of the receipt", app.visible("#scan-waiting"))
+	assert.Equal(t, "計程車", app.text(`document.getElementById("name").value`))
+	assert.Equal(t, "250", app.text(`document.getElementById("price").value`))
+
+	app.run(chromedp.Evaluate[chromedp.Void](`(() => {
+		const sel = document.getElementById("trip-select");
+		sel.value = "20";
+		sel.dispatchEvent(new Event("change", { bubbles: true }));
+	})()`))
+	app.waitFor("word that the receipt comes first", toastSaying("先不換旅行"))
+	assert.Equal(t, "10", app.text(`document.getElementById("trip-select").value`))
+
+	app.click("#submit-btn")
+	app.waitFor("the receipt that waited", app.visible("#receipt-lines"))
+	require.Equal(t, 1, app.expenseCount())
+	assert.Equal(t, "計程車", app.expenseAt(0).Name)
+	assert.Empty(t, app.expenseAt(0).ReceiptURL)
+	assert.Equal(t, "16500", app.text(`document.getElementById("price").value`))
+	assert.False(t, app.flag(app.visible("#scan-waiting")))
+
+	app.click("#submit-btn")
+	app.waitFor("the receipt to be filed", toastSaying("藥妝店"))
+	require.Equal(t, 2, app.expenseCount())
+
+	app.fillExpense("計程車", "300")
+	app.scanReceipt()
+	app.waitFor("the scan to be running", app.visible("#scan-status"))
+	gate.receipts <- &domain.ReceiptAnalysis{Summary: "藥妝店", Currency: domain.CurrencyJPY}
+	app.waitFor("the offer of the receipt", app.visible("#scan-waiting"))
+	app.click("#scan-waiting")
+	app.waitFor("the receipt in place of what was typed", `document.getElementById("name").value === "藥妝店"`)
+	assert.Empty(t, app.text(`document.getElementById("price").value`), "the taxi's price is not the receipt's")
+	app.requireNoProblems()
+}
+
 func (a *browserApp) scanReceipt() {
 	a.t.Helper()
 	a.run(chromedp.Evaluate[chromedp.Void](`(() => {
