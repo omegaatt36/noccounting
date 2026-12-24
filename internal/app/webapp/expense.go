@@ -662,11 +662,14 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 	analysis, err := h.expenseService.AnalyzeReceipt(ctx, imgBytes)
 	if err != nil {
 		slog.Error("Receipt analysis failed in webapp", "error", err)
+		// The photo stays under a token, so an expense typed by hand can still carry it.
+		answer, status := analyzeReceiptResponse{Error: "收據辨識失敗"}, http.StatusInternalServerError
 		if errors.Is(err, domain.ErrUnsupportedCurrency) {
-			fail(http.StatusUnprocessableEntity, "收據的幣別不是 TWD 或 JPY，請手動輸入")
-			return
+			answer.Error, status = "收據的幣別不是 TWD 或 JPY，請換算後手動輸入", http.StatusUnprocessableEntity
 		}
-		fail(http.StatusInternalServerError, "收據辨識失敗，請手動輸入")
+		answer.ReceiptToken = h.receipts.put(imgBytes)
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(answer)
 		return
 	}
 

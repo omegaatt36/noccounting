@@ -109,6 +109,23 @@ func TestReceiptScanTellsAnUnsupportedCurrency(t *testing.T) {
 	}
 }
 
+func TestReceiptScanThatFailsKeepsThePhoto(t *testing.T) {
+	for _, err := range []error{domain.ErrUnsupportedCurrency, context.DeadlineExceeded} {
+		server := scanServer(t, stubAnalyzer{err: err})
+		body, contentType := photoBody(t, 64)
+		resp, postErr := http.Post(server.URL+"/api/receipt/analyze", contentType, body)
+		if postErr != nil {
+			t.Fatal(postErr)
+		}
+		var answer analyzeReceiptResponse
+		decodeErr := json.NewDecoder(resp.Body).Decode(&answer)
+		resp.Body.Close()
+		if decodeErr != nil || answer.Success || answer.ReceiptToken == "" {
+			t.Errorf("%v: answer = %+v, %v; want a failure with the photo's token", err, answer, decodeErr)
+		}
+	}
+}
+
 func TestServerStartFailsWhenThePortIsTaken(t *testing.T) {
 	taken, err := net.Listen("tcp", ":0")
 	if err != nil {

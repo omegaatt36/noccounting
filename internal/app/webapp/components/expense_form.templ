@@ -61,6 +61,14 @@ templ ExpenseForm() {
 			</span>
 			正在分析收據...
 		</div>
+		<div id="scan-failed" role="status" class="hidden space-y-3 rounded-lg border border-flexoki-yellow bg-card p-3 text-sm text-foreground">
+			<p id="scan-failed-text"></p>
+			<div class="flex flex-wrap gap-2">
+				<button type="button" id="scan-retry-btn" class="min-h-11 rounded-md bg-primary px-4 font-medium text-primary-foreground">再試一次</button>
+				<button type="button" id="scan-by-hand-btn" class="min-h-11 rounded-md border border-border px-4">自己填，附上照片</button>
+				<button type="button" id="scan-drop-btn" class="min-h-11 px-2 text-muted-foreground">不用了</button>
+			</div>
+		</div>
 		<div id="receipt-row" class="flex gap-2 group-data-receipt/form:flex-col">
 			@cameraButton("receipt-camera-btn", "拍照辨識", "重拍", "flex-1 "+rescanClass)
 			<label for="receipt-file-input" class={ photoButtonClass, "flex-1 border-border bg-card text-foreground", rescanClass }>

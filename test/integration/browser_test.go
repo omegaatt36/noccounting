@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -692,6 +693,42 @@ func (a *browserApp) scanReceipt() {
 		input.files = dt.files;
 		input.dispatchEvent(new Event("change", { bubbles: true }));
 	})()`))
+}
+
+// failingAnalyzer fails until it is let through.
+type failingAnalyzer struct{ works atomic.Bool }
+
+func (f *failingAnalyzer) Analyze(context.Context, []byte) (*domain.ReceiptAnalysis, error) {
+	if !f.works.Load() {
+		return nil, errors.New("the model is busy")
+	}
+	return drugstoreReceipt(), nil
+}
+
+// The page logs the refused request, so this one does not ask for a quiet console.
+func TestBrowserAReceiptThatCouldNotBeReadIsNotTakenAgain(t *testing.T) {
+	analyzer := &failingAnalyzer{}
+	app := newBrowserApp(t, appOptions{analyzer: analyzer})
+	app.open()
+	app.waitReady()
+
+	app.scanReceipt()
+	app.waitFor("the choice", app.visible("#scan-failed"))
+	app.click("#scan-by-hand-btn")
+	assert.False(t, app.flag(app.visible("#scan-failed")))
+	app.fillExpense("藥妝", "500")
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝"))
+	require.Equal(t, 1, app.expenseCount())
+	assert.NotEmpty(t, app.expenseAt(0).ReceiptURL, "what was typed by hand has its photo")
+
+	app.scanReceipt()
+	app.waitFor("the choice", app.visible("#scan-failed"))
+	analyzer.works.Store(true)
+	app.click("#scan-retry-btn")
+	app.waitFor("the receipt", app.visible("#receipt-lines"))
+	assert.Equal(t, "16500", app.text(`document.getElementById("price").value`))
+	assert.False(t, app.flag(app.visible("#scan-failed")))
 }
 
 // drugstoreReceipt is a long receipt of two people's things, the case the page is laid out for.

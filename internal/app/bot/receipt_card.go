@@ -295,6 +295,9 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		h.dropReceiptPrompt(userID, id)
 		return h.fileReceipt(c, receipt, action == "split")
 
+	case "reread":
+		return h.rereadReceipt(c, id)
+
 	case "all":
 		return h.fileBatch(c)
 	}
@@ -477,6 +480,9 @@ func (h *Handler) renderPending(userID int64, id string, change func(*PendingRec
 		if change != nil {
 			change(r)
 		}
+		if r.Unread != nil {
+			r.Analysis.Currency = tripCurrency(r.Trip)
+		}
 		analysis := *r.Analysis
 		snapshot, snapshot.Analysis = *r, &analysis
 	})
@@ -484,6 +490,9 @@ func (h *Handler) renderPending(userID int64, id string, change func(*PendingRec
 		return "", nil, false
 	}
 	msg, keyboard := h.renderReceiptMessage(&snapshot, h.receipts.Count(userID))
+	if snapshot.Unread != nil && snapshot.Analysis.Total == 0 {
+		msg, keyboard = unreadCard(&snapshot, msg, keyboard)
+	}
 	return msg, keyboard, true
 }
 

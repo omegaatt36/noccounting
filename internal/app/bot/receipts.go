@@ -47,6 +47,11 @@ type PendingReceipt struct {
 	// Card is the message showing the receipt, nil until it is shown, so a
 	// tap on another card's 全部整筆記 can turn it into what was filed.
 	Card *tele.Message
+	// Unread is why the photo could not be read, nil when it was. Its amount is
+	// typed by hand, in the trip's currency.
+	Unread error
+	// Rereading is set while the photo is read again, so a second tap does not.
+	Rereading bool
 }
 
 // PendingReceipts keeps each read receipt under an id of its own, which its
