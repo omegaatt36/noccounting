@@ -150,6 +150,10 @@ export function arrange(scanned: boolean, lines: boolean): void {
 
 let shownPhoto: Blob | null = null;
 
+export function scanPhoto(): Blob | null {
+  return shownPhoto;
+}
+
 // showScanPhoto puts the photo just scanned beside the amount; null takes it
 // away. One the browser cannot draw is left out.
 export async function showScanPhoto(photo: Blob | null): Promise<void> {

@@ -545,6 +545,97 @@ func TestBrowserReceiptScanAndSave(t *testing.T) {
 	app.requireNoProblems()
 }
 
+// gatedAnalyzer answers each scan with the next receipt, once release lets it.
+type gatedAnalyzer struct {
+	receipts chan *domain.ReceiptAnalysis
+}
+
+func (g gatedAnalyzer) Analyze(ctx context.Context, _ []byte) (*domain.ReceiptAnalysis, error) {
+	select {
+	case receipt := <-g.receipts:
+		return receipt, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// The last expense's day and people are not the next one's: they are folded
+// into one line, where a receipt from last week easily goes on unnoticed.
+func TestBrowserSavingStartsTheNextExpenseAfresh(t *testing.T) {
+	day := time.Now().UTC().AddDate(0, 0, -9).Truncate(24 * time.Hour)
+	receipt := &domain.ReceiptAnalysis{
+		Summary: "藥妝店", Total: 3000, Currency: domain.CurrencyTWD, Category: domain.CategoryShopping,
+		PaymentMethod: domain.PaymentMethodCash, Date: day,
+	}
+	app := newBrowserApp(t, appOptions{analyzer: browserReceiptAnalyzer{analysis: receipt}})
+	app.open()
+	app.waitReady()
+	today := app.text(`document.getElementById("date-input").value`)
+
+	app.scanReceipt()
+	app.waitFor("the receipt's day", `document.getElementById("date-input").value === `+strconv.Quote(day.Format(time.DateOnly)))
+	app.click("#details-toggle")
+	app.click(`#participants label:has(input[value="9"])`)
+	app.click("#submit-btn")
+	app.waitFor("the success toast", toastSaying("藥妝店"))
+	require.Equal(t, 1, app.expenseCount())
+	assert.True(t, app.expenseAt(0).ShoppedAt.Equal(day))
+	assert.Equal(t, []string{"8"}, app.expenseAt(0).ParticipantIDs)
+
+	app.waitFor("today again", `document.getElementById("date-input").value === `+strconv.Quote(today))
+	assert.True(t, app.flag(`[...document.querySelectorAll('#participants input')].every((box) => box.checked)`))
+	app.requireNoProblems()
+}
+
+// An expense opened from 明細 uses the form a receipt was being read into. The
+// scan must not land in it, and the unsaved receipt must still be there after.
+func TestBrowserEditingKeepsTheUnsavedReceipt(t *testing.T) {
+	gate := gatedAnalyzer{receipts: make(chan *domain.ReceiptAnalysis, 1)}
+	app := newBrowserApp(t, appOptions{analyzer: gate})
+	stored := domain.Expense{
+		ID: "exp-0", Name: "拉麵", Price: 900, Currency: domain.CurrencyTWD, Category: domain.CategoryFood,
+		Method: domain.PaymentMethodCash, PaidByID: "8", ParticipantIDs: []string{"8", "9"},
+		ShoppedAt: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
+	}
+	app.repo.expenses = []domain.Expense{stored}
+	app.open()
+	app.waitReady()
+	openStored := func() {
+		app.click("#nav-list")
+		app.waitFor("the list", app.visible(`#list-content [data-edit]`))
+		app.click(`#list-content [data-edit]`)
+		app.waitFor("the editor", `document.getElementById("form-title").textContent === "編輯消費"`)
+	}
+
+	app.scanReceipt()
+	app.waitFor("the scan to be running", app.visible("#scan-status"))
+	openStored()
+	gate.receipts <- drugstoreReceipt()
+	app.waitFor("word that the receipt was read", toastSaying("收據辨識好了"))
+	assert.Equal(t, "拉麵", app.text(`document.getElementById("name").value`), "the expense being edited is left alone")
+	assert.Equal(t, "900", app.text(`document.getElementById("price").value`))
+	app.click("#submit-btn")
+	app.waitFor("the list", app.visible("#view-list"))
+	assert.Equal(t, stored, app.expenseAt(0))
+
+	app.waitFor("the form to be for new expenses again", `document.getElementById("form-title").textContent === "新增消費"`)
+	app.click("#nav-form")
+	app.waitFor("the receipt that waited", app.visible("#receipt-lines"))
+	assert.Equal(t, "16500", app.text(`document.getElementById("price").value`))
+	app.click(`[data-assign="0:8"]`)
+
+	openStored()
+	assert.False(t, app.flag(app.visible("#receipt-lines")))
+	app.click(`[data-action="cancel-edit"]`)
+	app.waitFor("the form to be for new expenses again", `document.getElementById("form-title").textContent === "新增消費"`)
+	app.click("#nav-form")
+	app.waitFor("the receipt again", app.visible("#receipt-lines"))
+	assert.Equal(t, "ココカラファイン 藥妝店", app.text(`document.getElementById("name").value`))
+	assert.Equal(t, "true false", app.text(`["0:8", "0:9"].map((key) => document.querySelector('[data-assign="' + key + '"]').getAttribute("aria-pressed")).join(" ")`), "the line stays with who it was given to")
+	assert.Equal(t, "1", app.text(`document.getElementById("assign-input").value`))
+	app.requireNoProblems()
+}
+
 func (a *browserApp) scanReceipt() {
 	a.t.Helper()
 	a.run(chromedp.Evaluate[chromedp.Void](`(() => {

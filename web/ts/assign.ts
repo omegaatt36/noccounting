@@ -301,8 +301,8 @@ export function refreshLines(): void {
   refreshOverview();
 }
 
-// resetLines starts over from the lines in the form, every line shared: a new
-// scan, or a cleared form, which has none.
+// resetLines starts over from the lines in the form: a new scan, whose lines are
+// all shared, a cleared form, which has none, or a draft put back with its owners.
 export function resetLines(): void {
   const raw = ($("receipt-items") as HTMLInputElement | null)?.value ?? "";
   let parsed: unknown = null;
@@ -312,7 +312,7 @@ export function resetLines(): void {
     parsed = null;
   }
   lines = Array.isArray(parsed) ? (parsed as AssignLine[]) : [];
-  owners = lines.map(() => null);
+  owners = lines.map((line) => line.participants?.[0] ?? null);
   refreshLines();
 }
 
