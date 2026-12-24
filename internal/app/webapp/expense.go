@@ -593,8 +593,9 @@ const (
 	receiptAnalysisTimeout = 180 * time.Second
 )
 
-// extendDeadlines gives a receipt scan the time the server-wide timeouts would cut off.
-func extendDeadlines(w http.ResponseWriter) {
+// extendDeadlines gives a request that carries a photo the time the server-wide
+// timeouts would cut off: to upload it on a slow connection, and then work to act on it.
+func extendDeadlines(w http.ResponseWriter, work time.Duration) {
 	rc := http.NewResponseController(w)
 	now := time.Now()
 	for _, set := range []struct {
@@ -602,10 +603,10 @@ func extendDeadlines(w http.ResponseWriter) {
 		at    time.Time
 	}{
 		{rc.SetReadDeadline, now.Add(receiptReadTimeout)},
-		{rc.SetWriteDeadline, now.Add(receiptReadTimeout + receiptAnalysisTimeout + 15*time.Second)},
+		{rc.SetWriteDeadline, now.Add(receiptReadTimeout + work + 15*time.Second)},
 	} {
 		if err := set.apply(set.at); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			slog.Warn("Failed to extend a deadline for the receipt scan", "error", err)
+			slog.Warn("Failed to extend a deadline for a receipt photo", "error", err)
 		}
 	}
 }
@@ -617,7 +618,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(analyzeReceiptResponse{Success: false, Error: message})
 	}
 
-	extendDeadlines(w)
+	extendDeadlines(w, receiptAnalysisTimeout)
 
 	// init_data travels in the form with the photo, so the form is read before the caller is known; the size limit bounds that.
 	r.Body = http.MaxBytesReader(w, r.Body, maxReceiptUpload)
