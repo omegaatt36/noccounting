@@ -71,6 +71,9 @@ templ ExpenseForm() {
 			</label>
 			<input type="file" id="receipt-file-input" accept="image/*" class="hidden"/>
 		</div>
+		<button type="button" id="scan-waiting" class="hidden w-full rounded-lg border border-primary bg-card px-3 py-3 text-left text-sm text-foreground">
+			收據辨識好了，這筆記完就會出現。要先放棄這筆、改記收據，按這裡
+		</button>
 		<div id="receipt-edit-row" class="hidden space-y-2">
 			<img id="receipt-preview" alt="收據照片" class="hidden max-h-64 w-full rounded-lg border border-border bg-muted object-contain"/>
 			<p id="receipt-preview-note" class="hidden text-xs text-muted-foreground">這張收據照片的格式無法在這裡預覽，可以到 TREK 查看</p>
