@@ -24,6 +24,7 @@ import { resetLines, setupLines } from "./assign.js";
 import { setDetailsOpen, setupOverview, showScanPhoto } from "./overview.js";
 import { setupCameraButton } from "./camera.js";
 import { noteScannedDay, setupScanNotes } from "./scan-notes.js";
+import { hideFailedScan, offerFailedScan, setupFailedScan } from "./scan-failed.js";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -225,6 +226,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
     haptic(ctx, "impact", "medium");
 
     try {
+      hideFailedScan();
       const receipt = await shrinkReceipt(file);
       if (!receipt) {
         showToast("無法讀取照片", UNREADABLE_RECEIPT);
@@ -249,7 +251,8 @@ function setupReceiptUpload(ctx: TelegramContext): void {
       const data = (await res.json()) as Scan;
       if (mine !== latestScan) return;
       if (!res.ok || !data.success) {
-        showToast("辨識失敗", data.error || "收據辨識失敗，請手動輸入");
+        const again = res.status >= 500 || res.status === 429 ? () => void scan(file) : null;
+        offerFailedScan({ why: data.error || "收據辨識失敗", again, token: data.receipt_token ?? "", photo: receipt });
         haptic(ctx, "notification", "error");
         return;
       }
@@ -261,7 +264,7 @@ function setupReceiptUpload(ctx: TelegramContext): void {
     } catch (err) {
       console.error("Receipt upload error:", err);
       if (mine !== latestScan) return;
-      showToast("上傳失敗", "上傳收據失敗，請稍後再試");
+      offerFailedScan({ why: "上傳收據失敗", again: () => void scan(file), token: "", photo: file });
       haptic(ctx, "notification", "error");
     } finally {
       if (mine === latestScan) {
@@ -449,5 +452,6 @@ export function setupEventListeners(ctx: TelegramContext): void {
     }) as EventListener);
   }
   setupScanNotes(ctx);
+  setupFailedScan();
   setupOverview(ctx);
 }

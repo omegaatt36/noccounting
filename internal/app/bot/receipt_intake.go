@@ -2,7 +2,6 @@ package bot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,7 +11,6 @@ import (
 
 	tele "gopkg.in/telebot.v4"
 
-	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 )
 
@@ -23,6 +21,9 @@ func (h *Handler) handlePhoto(c tele.Context) error {
 	}
 	return h.readReceipt(c, &photo.File)
 }
+
+// readTimeout bounds reading one photo, its wait for other photos included.
+const readTimeout = 300 * time.Second
 
 // maxDocumentBytes is the largest file Telegram lets a bot download.
 const maxDocumentBytes = 20 << 20
@@ -92,7 +93,7 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 		return show(c, status, "❌ 無法讀取照片")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
 
 	slog.Debug("Downloaded photo from Telegram", "bytes", len(imageData))
@@ -100,10 +101,7 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 	analysis, err := h.expenseService.AnalyzeReceipt(ctx, imageData)
 	if err != nil {
 		slog.Error("Receipt analysis failed", "error", err)
-		if errors.Is(err, domain.ErrUnsupportedCurrency) {
-			return show(c, status, "❌ 收據的幣別不是 TWD 或 JPY，請使用 Mini App 手動新增")
-		}
-		return show(c, status, "❌ 無法辨識收據，請使用 Mini App 手動新增")
+		return h.keepUnread(c, status, current, imageData, err)
 	}
 
 	receipt := &PendingReceipt{

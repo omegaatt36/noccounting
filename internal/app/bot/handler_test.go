@@ -563,7 +563,7 @@ func TestHandlePhoto_AnalyzerFails_ReturnsErrorMessage(t *testing.T) {
 
 	found := false
 	for _, msg := range shownBy(photoCtx) {
-		if s, ok := msg.(string); ok && strings.Contains(s, "無法辨識收據") {
+		if s, ok := msg.(string); ok && strings.Contains(s, "無法辨識這張收據") {
 			found = true
 		}
 	}
