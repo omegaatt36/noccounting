@@ -13,9 +13,9 @@ const $ = (id: string) => document.getElementById(id);
 const field = (id: string) => $(id) as HTMLInputElement | HTMLSelectElement | null;
 
 // What is copied back as it stands; the tabs, the date and the people are set the way a press would.
-const PLAIN_FIELDS = ["name", "price", "receipt-token", "receipt-items", "request-id", "paid-by-select"] as const;
+const PLAIN_FIELDS = ["name", "price", "receipt-token", "receipt-items", "receipt-day", "request-id", "paid-by-select"] as const;
 
-interface Draft {
+export interface Draft {
   plain: Record<string, string>;
   currency: string;
   rate: string;
@@ -63,7 +63,7 @@ function capture(): Draft | null {
   };
 }
 
-function restore(ctx: TelegramContext, d: Draft): void {
+export function restore(ctx: TelegramContext, d: Draft): void {
   for (const [id, value] of Object.entries(d.plain)) {
     const el = field(id);
     if (el) el.value = value;
@@ -99,6 +99,11 @@ function restore(ctx: TelegramContext, d: Draft): void {
   void showScanPhoto(d.photo);
   setDetailsOpen(d.detailsOpen);
   refreshOverview();
+}
+
+// unsaved is the new expense not filed yet, wherever it is; null when there is none.
+export function unsaved(): Draft | null {
+  return lent ? draft : capture();
 }
 
 // lendForm sets the new expense aside before a filed one is put in the form.

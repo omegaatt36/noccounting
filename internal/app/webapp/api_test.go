@@ -34,6 +34,10 @@ func (twoTrips) ListTrips(context.Context) ([]domain.Trip, error) {
 	return []domain.Trip{tokyoTrip, osakaTrip}, nil
 }
 
+type listedTrips []domain.Trip
+
+func (l listedTrips) ListTrips(context.Context) ([]domain.Trip, error) { return l, nil }
+
 type stubRates struct{}
 
 func (stubRates) GetRate(_ context.Context, source, target domain.Currency) (decimal.Decimal, error) {
@@ -529,8 +533,34 @@ func TestHandleAnalyzeReceipt(t *testing.T) {
 	if repo.uploads != 1 {
 		t.Errorf("uploaded %d files, want the one receipt", repo.uploads)
 	}
-	if _, _, found := handler.receipts.get(resp.ReceiptToken); found {
+	if _, _, found := handler.receipts.get(resp.ReceiptToken, 3); found {
 		t.Error("the photo stayed in the stash after the expense was saved")
+	}
+}
+
+func TestHandleReceiptDay_FollowsTheTrip(t *testing.T) {
+	utc := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
+	kansai := domain.Trip{ID: 3, Title: "關西", Currency: domain.CurrencyJPY, StartDate: utc(9, 1), EndDate: utc(9, 5)}
+	xitou := domain.Trip{ID: 9, Title: "溪頭", Currency: domain.CurrencyTWD, StartDate: utc(10, 1), EndDate: utc(10, 3)}
+	handler, _ := devHandler(t, &stubAccountingRepo{}, listedTrips{kansai, xitou})
+
+	tests := []struct{ query, day, note string }{
+		{"printed=2026-09-03&trip_id=3", "2026-09-03", ""},
+		{"printed=2026-09-03&trip_id=9", "", "不像這趟旅行的日期"},
+		{"printed=&trip_id=3", "", "讀不到收據日期"},
+	}
+	for _, tt := range tests {
+		w := get(t, handler.handleReceiptDay, "/api/receipt/day?"+tt.query)
+		var answer map[string]string
+		if err := json.NewDecoder(w.Body).Decode(&answer); err != nil {
+			t.Fatal(err)
+		}
+		if answer["shopped_at"] != tt.day || !strings.Contains(answer["day_note"], tt.note) || (tt.note == "") != (answer["day_note"] == "") {
+			t.Errorf("%s: %v, want day %q and a note with %q", tt.query, answer, tt.day, tt.note)
+		}
+	}
+	if w := get(t, handler.handleReceiptDay, "/api/receipt/day?printed=yesterday&trip_id=3"); w.Code != http.StatusBadRequest {
+		t.Errorf("a day that is none = %d, want 400", w.Code)
 	}
 }
 

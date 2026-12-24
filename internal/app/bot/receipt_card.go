@@ -50,19 +50,25 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt, waiting int) (st
 		dayNote = ""
 	}
 	fmt.Fprintf(&sb, "📅 日期: %s%s\n", day.Format("2006/01/02"), dayNote)
+	if receipt.FitsTrip != "" && !receipt.DayChosen {
+		fmt.Fprintf(&sb, "🧳 這天在「%s」的旅程裡，可以按「換旅行」\n", receipt.FitsTrip)
+	}
 	if receipt.Duplicate != "" {
 		fmt.Fprintf(&sb, "\n%s\n", receipt.Duplicate)
 	}
 
 	keyboard := &tele.ReplyMarkup{}
-	btnCancel := button("❌ 取消", "cancel")
+	lastRow := keyboard.Row(button("❌ 取消", "cancel"))
+	if receipt.CanMove {
+		lastRow = keyboard.Row(button("🧳 換旅行", "trip"), button("❌ 取消", "cancel"))
+	}
 	editRows := []tele.Row{
 		keyboard.Row(button("📝 名稱", "name"), button("💰 合計", "total")),
 		keyboard.Row(button("📂 分類", "category"), button("📅 日期", "date")),
 	}
 	if analysis.Total == 0 {
 		sb.WriteString("\n⚠️ 讀不到合計，請按「💰 合計」輸入")
-		keyboard.Inline(append(editRows, keyboard.Row(btnCancel))...)
+		keyboard.Inline(append(editRows, lastRow)...)
 		return sb.String(), keyboard
 	}
 
@@ -80,7 +86,7 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt, waiting int) (st
 		rows = append(rows, keyboard.Row(button("🗂 全部整筆記", "all")))
 	}
 	rows = append(rows, editRows...)
-	rows = append(rows, keyboard.Row(btnToggleMethod), keyboard.Row(btnCancel))
+	rows = append(rows, keyboard.Row(btnToggleMethod), lastRow)
 	keyboard.Inline(rows...)
 	return sb.String(), keyboard
 }
@@ -248,6 +254,12 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 			keyboard = receiptCategoryKeyboard(id)
 		}
 		return show(c, c.Message(), msg, keyboard)
+
+	case "trip":
+		return h.offerTrips(c, id)
+
+	case "move":
+		return h.moveReceipt(c, id, parts[3:])
 
 	case "cancel":
 		if h.receipts.Take(userID, id) == nil {
@@ -480,6 +492,7 @@ func (h *Handler) renderPending(userID int64, id string, change func(*PendingRec
 // it is.
 func (h *Handler) showReceiptCard(c tele.Context, status *tele.Message, id string) error {
 	userID := c.Sender().ID
+	h.checkTrips(userID, id)
 	msg, keyboard, ok := h.renderPending(userID, id, nil)
 	if !ok {
 		return nil

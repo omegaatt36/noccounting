@@ -22,8 +22,10 @@ type receiptStash struct {
 type stashedReceipt struct {
 	image []byte
 	at    time.Time
-	// fileID is the upload of image, so a retried save does not upload it again.
-	fileID string
+	// fileID is the upload of image to the trip fileTrip, so a retried save does
+	// not upload it again; on another trip the file does not exist.
+	fileID   string
+	fileTrip int64
 }
 
 func newReceiptStash() *receiptStash {
@@ -50,7 +52,7 @@ func (s *receiptStash) put(image []byte) string {
 	return token
 }
 
-func (s *receiptStash) get(token string) (image []byte, fileID string, ok bool) {
+func (s *receiptStash) get(token string, tripID int64) (image []byte, fileID string, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -59,14 +61,17 @@ func (s *receiptStash) get(token string) (image []byte, fileID string, ok bool) 
 	if !ok {
 		return nil, "", false
 	}
+	if item.fileTrip != tripID {
+		return item.image, "", true
+	}
 	return item.image, item.fileID, true
 }
 
-func (s *receiptStash) setFile(token, fileID string) {
+func (s *receiptStash) setFile(token string, tripID int64, fileID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if item, ok := s.items[token]; ok {
-		item.fileID = fileID
+		item.fileID, item.fileTrip = fileID, tripID
 	}
 }
 
