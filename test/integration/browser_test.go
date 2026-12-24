@@ -669,6 +669,9 @@ func TestBrowserAScanWaitsForTheExpenseBeingTyped(t *testing.T) {
 	assert.Equal(t, "16500", app.text(`document.getElementById("price").value`))
 	assert.False(t, app.flag(app.visible("#scan-waiting")))
 
+	// The taxi's toast slides in over the button, and would take the press.
+	app.waitFor("the taxi's toast", toastSaying("計程車"))
+	app.closeToasts()
 	app.click("#submit-btn")
 	app.waitFor("the receipt to be filed", toastSaying("藥妝店"))
 	require.Equal(t, 2, app.expenseCount())
@@ -682,6 +685,14 @@ func TestBrowserAScanWaitsForTheExpenseBeingTyped(t *testing.T) {
 	app.waitFor("the receipt in place of what was typed", `document.getElementById("name").value === "藥妝店"`)
 	assert.Empty(t, app.text(`document.getElementById("price").value`), "the taxi's price is not the receipt's")
 	app.requireNoProblems()
+}
+
+// closeToasts takes away what lies over the bottom of the page. Wait for a toast
+// that is still to come first.
+func (a *browserApp) closeToasts() {
+	a.t.Helper()
+	a.run(chromedp.Evaluate[chromedp.Void](`document.querySelectorAll("[data-slot=toast-close]").forEach((button) => button.click())`))
+	a.waitFor("the toasts to close", `!document.querySelector("[data-slot=toast]")`)
 }
 
 func (a *browserApp) scanReceipt() {
