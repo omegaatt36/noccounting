@@ -2,6 +2,9 @@ package bot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +18,7 @@ import (
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/app/format"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 // renderReceiptMessage draws the receipt's card; waiting counts the person's
@@ -321,18 +325,19 @@ func nextPaymentMethod(current domain.PaymentMethod) domain.PaymentMethod {
 // or undo it, so the outcome sits where the choice was made.
 func (h *Handler) fileReceipt(c tele.Context, receipt *PendingReceipt, split bool) error {
 	card := c.Message()
-	msg, keyboard, err := h.fileOnCard(c.Sender().ID, card, receipt, split)
+	msg, keyboard, err := h.fileOnCard(c.Sender().ID, receipt, split)
 	if err != nil {
 		_ = c.Respond(&tele.CallbackResponse{Text: "新增失敗"})
-		return show(c, card, msg)
+		return show(c, card, msg, keyboard)
 	}
 	_ = c.Respond(&tele.CallbackResponse{Text: "新增成功！"})
 	return show(c, card, msg, keyboard)
 }
 
 // fileOnCard files the receipt and returns what its card becomes: the filed
-// expense with its buttons, or, with the error, the card with why it failed.
-func (h *Handler) fileOnCard(telegramUserID int64, card *tele.Message, receipt *PendingReceipt, split bool) (string, *tele.ReplyMarkup, error) {
+// expense with its buttons, or, with the error, the same card with why it
+// failed, its buttons ready to file it again.
+func (h *Handler) fileOnCard(telegramUserID int64, receipt *PendingReceipt, split bool) (string, *tele.ReplyMarkup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -340,7 +345,8 @@ func (h *Handler) fileOnCard(telegramUserID int64, card *tele.Message, receipt *
 		TelegramID: &telegramUserID,
 	})
 	if err != nil {
-		return withNote(card, "❌ 無法取得用戶資訊"), nil, err
+		msg, keyboard := h.keepUnfiled(telegramUserID, receipt, "❌ 無法取得用戶資訊")
+		return msg, keyboard, err
 	}
 
 	analysis := receipt.Analysis
@@ -348,16 +354,22 @@ func (h *Handler) fileOnCard(telegramUserID int64, card *tele.Message, receipt *
 	if day.IsZero() {
 		day = h.userService.Today(telegramUserID, receipt.Trip)
 	}
+	// A filing whose answer was lost may have gone through; under the same key
+	// TREK answers the next try with it instead of filing the receipt twice.
+	ctx = idempotency.WithKey(ctx, filingKey(receipt, day, split))
 	result, err := h.expenseService.CreateFromAnalysis(ctx, receipt.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
 		Image:      receipt.Image,
+		ReceiptURL: receipt.ReceiptURL,
 		PaidByID:   u.BackendUserID,
 		ShoppedAt:  day,
 		SplitItems: split,
 	})
 	if err != nil {
 		slog.Error("Failed to create expense from receipt", "error", err, "split", split)
-		return withNote(card, writeFailure(err, "❌ 新增失敗，請稍後再試")), nil, err
+		receipt.ReceiptURL = result.ReceiptURL
+		msg, keyboard := h.keepUnfiled(telegramUserID, receipt, writeFailure(err, "❌ 新增失敗，這張收據還在，請稍後再按一次"))
+		return msg, keyboard, err
 	}
 
 	var msg string
@@ -384,6 +396,32 @@ func (h *Handler) fileOnCard(telegramUserID int64, card *tele.Message, receipt *
 	return msg, filedKeyboard(receipt.ID, filed), nil
 }
 
+// keepUnfiled puts a receipt that could not be filed back among the waiting
+// ones and draws its card with why. Filed under the same day and total already,
+// as when only the answer was lost, the card warns of that too.
+func (h *Handler) keepUnfiled(userID int64, receipt *PendingReceipt, why string) (string, *tele.ReplyMarkup) {
+	h.receipts.Restore(userID, receipt)
+	h.recheckDuplicate(userID, receipt.ID)
+	msg, keyboard, _ := h.renderPending(userID, receipt.ID, nil)
+	return strings.TrimRight(msg, "\n") + "\n\n" + why, keyboard
+}
+
+// filingKey names one way of filing a receipt: the same card filed the same way
+// again is the same write, and one changed in between is another.
+func filingKey(receipt *PendingReceipt, day time.Time, split bool) string {
+	content, err := json.Marshal(struct {
+		Trip     int64
+		Day      string
+		Split    bool
+		Analysis *domain.ReceiptAnalysis
+	}{receipt.Trip.ID, day.Format(time.DateOnly), split, receipt.Analysis})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(content)
+	return "receipt-" + receipt.ID + "-" + hex.EncodeToString(sum[:8])
+}
+
 // fileBatch files whole every waiting receipt that needs no look, each on its
 // own card, one after another so TREK sees no burst. A receipt with no total or
 // a duplicate warning stays for the person to file by hand.
@@ -399,7 +437,7 @@ func (h *Handler) fileBatch(c tele.Context) error {
 	var failed int
 	for _, receipt := range receipts {
 		h.dropReceiptPrompt(userID, receipt.ID)
-		msg, keyboard, err := h.fileOnCard(userID, receipt.Card, receipt, false)
+		msg, keyboard, err := h.fileOnCard(userID, receipt, false)
 		if err != nil {
 			failed++
 		}

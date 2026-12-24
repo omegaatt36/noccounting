@@ -19,6 +19,7 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 	"github.com/omegaatt36/noccounting/internal/service/trip"
 	"github.com/omegaatt36/noccounting/internal/service/user"
+	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
 type spyAccountingRepo struct {
@@ -26,6 +27,7 @@ type spyAccountingRepo struct {
 	// looks for an earlier filing on its own goroutine.
 	mu                sync.Mutex
 	createErr         error
+	createKeys        []string
 	updateErr         error
 	deleteErr         error
 	trips             []domain.Trip
@@ -41,7 +43,8 @@ type spyAccountingRepo struct {
 	settlement *domain.Settlement
 }
 
-func (m *spyAccountingRepo) CreateExpense(_ context.Context, selected domain.Trip, expense *domain.Expense) error {
+func (m *spyAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
+	m.createKeys = append(m.createKeys, idempotency.Key(ctx))
 	if m.createErr != nil {
 		return m.createErr
 	}
@@ -909,7 +912,7 @@ func TestHandlePhoto_ThenSingle_CreateExpenseFails_ReturnsError(t *testing.T) {
 
 	found := false
 	for _, msg := range shownBy(callbackCtx) {
-		if s, ok := msg.(string); ok && strings.HasSuffix(s, "❌ 新增失敗，請稍後再試") {
+		if s, ok := msg.(string); ok && strings.HasSuffix(s, "❌ 新增失敗，這張收據還在，請稍後再按一次") {
 			found = true
 		}
 	}

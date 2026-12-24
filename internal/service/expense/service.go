@@ -243,6 +243,9 @@ type ReceiptResult struct {
 	// ExpenseIDs are the expenses Filed became, in the same order.
 	ExpenseIDs []string
 	Failed     []domain.ReceiptItem
+	// ReceiptURL is the receipt's file on the trip, given with an error too, so
+	// that filing again does not upload the photo a second time.
+	ReceiptURL string
 	// ReceiptMissing is set when there was an image that could not be attached.
 	ReceiptMissing bool
 	// Spread is what the total exceeds the items by, added to the filed lines
@@ -295,6 +298,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			result.ReceiptMissing = true
 		}
 	}
+	result.ReceiptURL = receiptURL
 
 	if !split {
 		expense := &domain.Expense{
