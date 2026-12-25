@@ -3,6 +3,7 @@ package trek
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -450,6 +451,7 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 		return fmt.Errorf("%w: %q was given amounts per person in TREK", domain.ErrUnsupportedSplit, e.Name)
 	}
 	body.Note = encodeNote(e.Method, row.noteText)
+	r.keepStoredAmount(&body, e, row.item)
 
 	if payerIDs := row.item.payerIDs(); len(payerIDs) > 1 {
 		slog.Warn("the TREK budget item was paid by several users, and this update rewrites them with the single payer noccounting records; the split is replaced by the expense's full total",
@@ -458,6 +460,58 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	}
 
 	return r.putBudgetItem(ctx, itemID, e, body, body.TotalPrice)
+}
+
+// keepStoredAmount puts the stored total and line prices into an edit that did
+// not change the amount. TREK takes amounts to the hundredth, which e's whole
+// units round, so writing e.Price back would change what the expense cost.
+func (r *tripRepo) keepStoredAmount(body *budgetItemRequest, e *domain.Expense, stored budgetItem) {
+	currency := stored.currencyOr(r.baseCurrency)
+	if !sameCurrency(e.Currency, currency) {
+		return
+	}
+	price, err := minorUnits(stored.TotalPrice, currency)
+	if err != nil || price != e.Price {
+		return
+	}
+
+	whole := body.TotalPrice == stored.TotalPrice
+	body.TotalPrice = stored.TotalPrice
+	for i := range *body.Payers {
+		(*body.Payers)[i].Amount = stored.TotalPrice
+	}
+	if body.TicketJSON == "" {
+		return
+	}
+	if ticket := storedTicket(e, stored, *body.MemberIDs); ticket != "" {
+		body.TicketJSON = ticket
+	} else if !whole {
+		// The lines written for e.Price would miss the total kept above.
+		body.TicketJSON = ""
+	}
+}
+
+// storedTicket is the stored receipt shared by participants at its stored
+// prices, or empty when e changes its lines or they do not add up to the total.
+func storedTicket(e *domain.Expense, stored budgetItem, participants []int64) string {
+	var receipt ticketReceipt
+	if err := json.Unmarshal([]byte(stored.TicketJSON), &receipt); err != nil || len(receipt.Items) == 0 {
+		return ""
+	}
+	unchanged := slices.EqualFunc(e.ReceiptItems, decodeTicketJSON(stored.TicketJSON, e.Currency),
+		func(a, b domain.ReceiptItem) bool { return a.Name == b.Name && a.Price == b.Price })
+	split, err := splitTicketLines(receipt.Items)
+	if !unchanged || err != nil || split.total != hundredths(decimal.NewFromFloat(stored.TotalPrice)) {
+		return ""
+	}
+	for i := range receipt.Items {
+		receipt.Items[i].Parts = participants
+	}
+	ticket, err := encodeTicket(e, receipt.Items)
+	if err != nil {
+		return ""
+	}
+	return ticket
 }
 
 // lockedItemRequest is an edit of an expense whose people owe amounts of their
