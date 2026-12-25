@@ -14,7 +14,7 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/user"
 )
 
-type mockTimezoneBotContext struct {
+type spyTimezoneContext struct {
 	tele.Context
 	sender  *tele.User
 	message *tele.Message
@@ -22,26 +22,26 @@ type mockTimezoneBotContext struct {
 	sent    []string
 }
 
-func (m *mockTimezoneBotContext) Sender() *tele.User {
+func (m *spyTimezoneContext) Sender() *tele.User {
 	return m.sender
 }
 
-func (m *mockTimezoneBotContext) Message() *tele.Message {
+func (m *spyTimezoneContext) Message() *tele.Message {
 	return m.message
 }
 
-func (m *mockTimezoneBotContext) Callback() *tele.Callback {
+func (m *spyTimezoneContext) Callback() *tele.Callback {
 	return m.cb
 }
 
-func (m *mockTimezoneBotContext) Send(what any, _ ...any) error {
+func (m *spyTimezoneContext) Send(what any, _ ...any) error {
 	if s, ok := what.(string); ok {
 		m.sent = append(m.sent, s)
 	}
 	return nil
 }
 
-func (m *mockTimezoneBotContext) Respond(_ ...*tele.CallbackResponse) error {
+func (m *spyTimezoneContext) Respond(_ ...*tele.CallbackResponse) error {
 	return nil
 }
 
@@ -52,7 +52,7 @@ func (d *dummyTripRepo) ListTrips(_ context.Context) ([]domain.Trip, error) {
 }
 
 func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
-	userRepo := &mockUserRepo{users: []domain.User{{ID: 1, TelegramID: 100, BackendUserID: "1", Nickname: "Alice"}}}
+	userRepo := &stubUserRepo{users: []domain.User{{ID: 1, TelegramID: 100, BackendUserID: "1", Nickname: "Alice"}}}
 	userService := user.NewService(userRepo)
 	tripService := trip.NewService(&dummyTripRepo{})
 	expenseService := expense.NewService(nil, nil, nil)
@@ -64,7 +64,7 @@ func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
 	}
 	handler.RegisterHandlers(b)
 
-	ctx1 := &mockTimezoneBotContext{
+	ctx1 := &spyTimezoneContext{
 		sender:  &tele.User{ID: 100},
 		message: &tele.Message{Text: "/tz Asia/Tokyo", Payload: "Asia/Tokyo"},
 	}
@@ -75,7 +75,7 @@ func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
 		t.Errorf("expected confirmation of Asia/Tokyo, got %v", ctx1.sent)
 	}
 
-	ctx2 := &mockTimezoneBotContext{
+	ctx2 := &spyTimezoneContext{
 		sender:  &tele.User{ID: 100},
 		message: &tele.Message{Text: "/tz tw", Payload: "tw"},
 	}
@@ -86,7 +86,7 @@ func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
 		t.Errorf("expected confirmation of Asia/Taipei, got %v", ctx2.sent)
 	}
 
-	ctx3 := &mockTimezoneBotContext{
+	ctx3 := &spyTimezoneContext{
 		sender:  &tele.User{ID: 100},
 		message: &tele.Message{Text: "/tz Mars/City", Payload: "Mars/City"},
 	}
@@ -97,7 +97,7 @@ func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
 		t.Errorf("expected error for invalid timezone, got %v", ctx3.sent)
 	}
 
-	ctx4 := &mockTimezoneBotContext{
+	ctx4 := &spyTimezoneContext{
 		sender: &tele.User{ID: 100},
 		cb:     &tele.Callback{Data: "tz|Asia/Tokyo"},
 	}
@@ -109,11 +109,11 @@ func TestHandler_TimezoneCommandAndCallback(t *testing.T) {
 	}
 }
 
-type mockUserRepo struct {
+type stubUserRepo struct {
 	users []domain.User
 }
 
-func (m *mockUserRepo) GetUser(req domain.GetUserRequest) (*domain.User, error) {
+func (m *stubUserRepo) GetUser(req domain.GetUserRequest) (*domain.User, error) {
 	for _, u := range m.users {
 		if req.TelegramID != nil && u.TelegramID == *req.TelegramID {
 			return &u, nil
@@ -122,6 +122,6 @@ func (m *mockUserRepo) GetUser(req domain.GetUserRequest) (*domain.User, error) 
 	return nil, domain.ErrUserNotFound
 }
 
-func (m *mockUserRepo) GetUsers() ([]domain.User, error) {
+func (m *stubUserRepo) GetUsers() ([]domain.User, error) {
 	return m.users, nil
 }

@@ -50,7 +50,7 @@ func (r *tripRepo) UploadFile(ctx context.Context, filePath string) (string, err
 		return "", fmt.Errorf("TREK answered the receipt upload to trip %d with no file to link", r.tripID)
 	}
 
-	slog.Debug("uploaded a receipt to TREK",
+	slog.DebugContext(ctx, "uploaded a receipt to TREK",
 		"trip_id", r.tripID, "file_id", uploaded.File.ID, "filename", name, "mime_type", contentType)
 	return strconv.FormatInt(uploaded.File.ID, 10), nil
 }

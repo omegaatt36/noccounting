@@ -397,7 +397,7 @@ func (a *browserApp) waitFor(what, expression string) {
 			return
 		}
 		lastErr = err
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond) //nolint:forbidigo // Between looks at a page that says nothing when it is ready.
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

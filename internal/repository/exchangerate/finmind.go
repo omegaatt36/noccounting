@@ -108,7 +108,7 @@ func (c *FinMindClient) fetchTWDPerJPY(ctx context.Context) (decimal.Decimal, er
 	rate, err := c.requestTWDPerJPY(ctx)
 	if err != nil {
 		if !cached.IsZero() && time.Since(cachedAt) < maxStale {
-			slog.Warn("could not fetch the exchange rate; using the last one", "age", time.Since(cachedAt).Round(time.Minute), "error", err)
+			slog.WarnContext(ctx, "could not fetch the exchange rate; using the last one", "age", time.Since(cachedAt).Round(time.Minute), "error", err)
 			return cached, nil
 		}
 		return decimal.Zero, err

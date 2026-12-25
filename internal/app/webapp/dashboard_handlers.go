@@ -60,7 +60,7 @@ func (h *Handler) openDashboardRequest(w http.ResponseWriter, r *http.Request) (
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
 		cancel()
-		slog.Error("Failed to resolve the trip", "error", err)
+		slog.ErrorContext(ctx, "Failed to resolve the trip", "error", err)
 		http.Error(w, "trip not found", http.StatusNotFound)
 		return nil, false
 	}
@@ -82,7 +82,7 @@ func (h *Handler) payerNames(ctx context.Context, selected domain.Trip) map[stri
 	names := map[string]string{}
 	members, err := h.expenseService.Members(ctx, selected)
 	if err != nil {
-		slog.Warn("Failed to read the trip members for the payers' names", "error", err)
+		slog.WarnContext(ctx, "Failed to read the trip members for the payers' names", "error", err)
 	}
 	for _, member := range members {
 		names[member.ID] = member.Name
@@ -112,7 +112,7 @@ func (h *Handler) handleDashboardContent(w http.ResponseWriter, r *http.Request)
 	if prevFrom == nil && prevTo == nil {
 		expenses, err := h.expenseService.QueryExpensesWithFilter(req.ctx, req.trip, req.filter)
 		if err != nil {
-			slog.Error("Failed to query expenses", "error", err)
+			slog.ErrorContext(r.Context(), "Failed to query expenses", "error", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
@@ -129,7 +129,7 @@ func (h *Handler) handleDashboardContent(w http.ResponseWriter, r *http.Request)
 
 		mergedExpenses, err := h.expenseService.QueryExpensesWithFilter(req.ctx, req.trip, mergedFilter)
 		if err != nil {
-			slog.Error("Failed to query expenses", "error", err)
+			slog.ErrorContext(r.Context(), "Failed to query expenses", "error", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}
@@ -210,7 +210,7 @@ func (h *Handler) handleDashboardContent(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := components.DashboardContent(view).Render(r.Context(), w); err != nil {
-		slog.Error("Failed to render dashboard content", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to render dashboard content", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }
@@ -255,7 +255,7 @@ func (h *Handler) handleRecordTransfer(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, domain.ErrTransferNotOwed):
 		notice.text = "結算已經變了，請看下面最新的建議轉帳"
 	case err != nil:
-		slog.Error("Failed to record a transfer", "error", err)
+		slog.ErrorContext(ctx, "Failed to record a transfer", "error", err)
 		notice.text = "記錄失敗，請稍後再試"
 	default:
 		nicknames := h.nicknames()
@@ -277,7 +277,7 @@ func (h *Handler) handleRecordTransfer(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) renderSettlement(w http.ResponseWriter, r *http.Request, req *dashboardRequest, notice settlementNotice) {
 	settlement, err := h.expenseService.Settlement(req.ctx, req.trip)
 	if err != nil {
-		slog.Error("Failed to read the settlement", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to read the settlement", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -321,7 +321,7 @@ func (h *Handler) renderSettlement(w http.ResponseWriter, r *http.Request, req *
 	}
 
 	if err := components.SettlementContent(view).Render(r.Context(), w); err != nil {
-		slog.Error("Failed to render the settlement", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to render the settlement", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }
@@ -350,7 +350,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 
 	expenses, err := h.expenseService.QueryExpensesWithFilter(req.ctx, req.trip, req.filter)
 	if err != nil {
-		slog.Error("Failed to query expenses", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to query expenses", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -365,7 +365,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"noccounting-%s.csv\"", req.rangeStr))
 
 	if _, err := w.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
-		slog.Error("Failed to write BOM", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to write BOM", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -385,7 +385,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("金額（%s）", req.trip.Currency),
 	}
 	if err := csvWriter.Write(headerRow); err != nil {
-		slog.Error("Failed to write CSV header", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to write CSV header", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -407,7 +407,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 			expense.TotalInBase(req.trip.Currency).Round(0).String(),
 		}
 		if err := csvWriter.Write(row); err != nil {
-			slog.Error("Failed to write CSV row", "error", err)
+			slog.ErrorContext(r.Context(), "Failed to write CSV row", "error", err)
 			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 			return
 		}

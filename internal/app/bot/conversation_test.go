@@ -10,17 +10,15 @@ import (
 )
 
 func TestConversationManager_ExpiresStateAfterTTL(t *testing.T) {
-	mgr := bot.NewConversationManagerWithTTL(10 * time.Millisecond)
+	mgr := bot.NewConversationManagerWithTTL(time.Minute)
 
-	mgr.SetState(12345, &bot.ConversationState{
-		Step: bot.StepEditField,
-	})
+	mgr.SetState(12345, &bot.ConversationState{Step: bot.StepEditField, StartedAt: time.Now().Add(-50 * time.Second)})
 
 	if state := mgr.GetState(12345); state == nil {
-		t.Fatal("expected state to be found immediately")
+		t.Fatal("expected state to be found within the TTL")
 	}
 
-	time.Sleep(20 * time.Millisecond)
+	mgr.SetState(12345, &bot.ConversationState{Step: bot.StepEditField, StartedAt: time.Now().Add(-61 * time.Second)})
 
 	if state := mgr.GetState(12345); state != nil {
 		t.Fatalf("expected state to have expired after TTL, got %+v", state)
@@ -71,9 +69,8 @@ func TestConversationManager_TakeLeavesAnotherConversationAlone(t *testing.T) {
 }
 
 func TestConversationManager_TakeIgnoresExpiredState(t *testing.T) {
-	mgr := bot.NewConversationManagerWithTTL(10 * time.Millisecond)
-	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditValue})
-	time.Sleep(20 * time.Millisecond)
+	mgr := bot.NewConversationManagerWithTTL(time.Minute)
+	mgr.SetState(7, &bot.ConversationState{Step: bot.StepEditValue, StartedAt: time.Now().Add(-61 * time.Second)})
 
 	if got := mgr.Take(7, func(*bot.ConversationState) bool { return true }); got != nil {
 		t.Fatalf("took an expired state: %+v", got)

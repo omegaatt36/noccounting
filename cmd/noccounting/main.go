@@ -87,7 +87,7 @@ func main() {
 	app.App{Main: func(ctx context.Context) error {
 		lvl := slog.LevelInfo
 		if err := lvl.UnmarshalText([]byte(logLevel)); err != nil {
-			slog.Warn("invalid LOG_LEVEL, falling back to info", "value", logLevel, "error", err)
+			slog.WarnContext(ctx, "invalid LOG_LEVEL, falling back to info", "value", logLevel, "error", err)
 		}
 		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})))
 
@@ -112,10 +112,10 @@ func main() {
 			return fmt.Errorf("listing the TREK trips: %w", err)
 		}
 		if len(trips) == 0 {
-			slog.Warn("the TREK service account is on no trip noccounting can use; add it to a trip in TREK and the bot will offer it")
+			slog.WarnContext(ctx, "the TREK service account is on no trip noccounting can use; add it to a trip in TREK and the bot will offer it")
 		}
 		for _, available := range trips {
-			slog.Info("the TREK service account is on a trip", "trip_id", available.ID, "title", available.Title, "currency", available.Currency)
+			slog.InfoContext(ctx, "the TREK service account is on a trip", "trip_id", available.ID, "title", available.Title, "currency", available.Currency)
 		}
 
 		rateFetcher := exchangerate.NewFinMindClient()

@@ -77,7 +77,7 @@ var (
 // callerID is the Telegram id vouched for by init_data's signature. Dev mode skips the check and speaks for the first mapped user.
 func (h *Handler) callerID(r *http.Request) (int64, error) {
 	if h.devMode {
-		slog.Warn("Dev mode: skipping auth check", "path", r.URL.Path)
+		slog.WarnContext(r.Context(), "Dev mode: skipping auth check", "path", r.URL.Path)
 		users, err := h.userService.GetAllUsers()
 		if err != nil || len(users) == 0 {
 			return 0, nil
@@ -87,18 +87,18 @@ func (h *Handler) callerID(r *http.Request) (int64, error) {
 
 	initData := r.FormValue("init_data")
 	if initData == "" {
-		slog.Warn("Missing init_data", "path", r.URL.Path)
+		slog.WarnContext(r.Context(), "Missing init_data", "path", r.URL.Path)
 		return 0, errMissingInitData
 	}
 
 	telegramData, err := ValidateTelegramInitData(initData, h.botToken, initDataMaxAge)
 	if err != nil {
-		slog.Warn("Invalid Telegram initData", "error", err, "path", r.URL.Path)
+		slog.WarnContext(r.Context(), "Invalid Telegram initData", "error", err, "path", r.URL.Path)
 		return 0, errInvalidInitData
 	}
 
 	if !h.userService.IsAuthorized(telegramData.UserID) {
-		slog.Warn("Unauthorized user", "user_id", telegramData.UserID, "path", r.URL.Path)
+		slog.WarnContext(r.Context(), "Unauthorized user", "user_id", telegramData.UserID, "path", r.URL.Path)
 		return 0, errUnauthorized
 	}
 
@@ -167,15 +167,15 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 
 func (h *Handler) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if err := components.Page(h.devMode).Render(r.Context(), w); err != nil {
-		slog.Error("Failed to render index", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to render index", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }
 
-func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write([]byte("ok")); err != nil {
-		slog.Warn("Failed to write health response", "error", err)
+		slog.WarnContext(r.Context(), "Failed to write health response", "error", err)
 	}
 }
 
@@ -188,13 +188,13 @@ func (h *Handler) handleReady(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	if _, err := h.tripService.List(ctx); err != nil {
-		slog.Warn("Not ready: TREK could not be reached", "error", err)
+		slog.WarnContext(ctx, "Not ready: TREK could not be reached", "error", err)
 		http.Error(w, "trek unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
 	if _, err := w.Write([]byte("ok")); err != nil {
-		slog.Warn("Failed to write ready response", "error", err)
+		slog.WarnContext(ctx, "Failed to write ready response", "error", err)
 	}
 }
 

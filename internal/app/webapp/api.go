@@ -74,7 +74,7 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 
 	trips, err := h.tripService.List(ctx)
 	if err != nil {
-		slog.Error("Failed to list the trips", "error", err)
+		slog.ErrorContext(ctx, "Failed to list the trips", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to list trips")
 		return
 	}
@@ -101,14 +101,14 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, response)
 		return
 	default:
-		slog.Error("Failed to read the current trip", "error", err)
+		slog.ErrorContext(ctx, "Failed to read the current trip", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to read the current trip")
 		return
 	}
 
 	members, err := h.expenseService.Members(ctx, current)
 	if err != nil {
-		slog.Error("Failed to read the trip members", "error", err)
+		slog.ErrorContext(ctx, "Failed to read the trip members", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to read the trip members")
 		return
 	}
@@ -159,7 +159,7 @@ func (h *Handler) handleSelectTrip(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusNotFound, "trip not found")
 			return
 		}
-		slog.Error("Failed to select a trip", "error", err)
+		slog.ErrorContext(ctx, "Failed to select a trip", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to select the trip")
 		return
 	}

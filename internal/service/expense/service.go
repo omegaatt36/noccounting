@@ -301,7 +301,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 		var err error
 		receiptURL, err = s.UploadReceiptImage(ctx, trip, req.Image)
 		if err != nil {
-			slog.Warn("failed to upload the receipt image; filing without it", "error", err)
+			slog.WarnContext(ctx, "failed to upload the receipt image; filing without it", "error", err)
 			result.ReceiptMissing = true
 		}
 	}
@@ -356,7 +356,7 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 			ParticipantIDs: defaultSplit.ParticipantIDs,
 		}
 		if err := s.CreateExpense(lineCtx, trip, expense); err != nil {
-			slog.Warn("failed to create expense for receipt item", "item", item.Name, "error", err)
+			slog.WarnContext(ctx, "failed to create expense for receipt item", "item", item.Name, "error", err)
 			result.Failed = append(result.Failed, item)
 			if firstErr == nil {
 				firstErr = err
@@ -521,7 +521,7 @@ func (s *Service) ExchangeRates(ctx context.Context) []domain.RateQuote {
 			}
 			rate, err := s.FetchExchangeRate(ctx, source, target)
 			if err != nil || rate.IsZero() {
-				slog.Warn("could not quote an exchange rate", "from", source, "to", target, "error", err)
+				slog.WarnContext(ctx, "could not quote an exchange rate", "from", source, "to", target, "error", err)
 				continue
 			}
 			quotes = append(quotes, domain.RateQuote{From: source, To: target, Rate: rate})

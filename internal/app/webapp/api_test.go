@@ -442,7 +442,7 @@ type stubAnalyzer struct {
 }
 
 func (s stubAnalyzer) Analyze(_ context.Context, _ []byte) (*domain.ReceiptAnalysis, error) {
-	time.Sleep(s.delay)
+	time.Sleep(s.delay) //nolint:forbidigo // A slow model, for the server's own timeouts to run into.
 	return s.result, s.err
 }
 

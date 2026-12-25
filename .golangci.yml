@@ -3,15 +3,61 @@ linters:
   default: none
   enable:
     - bodyclose
+    - depguard
     - errcheck
     - errorlint
     - exhaustive
+    - forbidigo
     - govet
     - ineffassign
+    - interfacebloat
     - noctx
+    - nolintlint
+    - sloglint
     - staticcheck
     - unused
   settings:
+    # Dependencies point inward: domain knows nobody, the services know domain,
+    # and the apps and the repositories meet only in cmd.
+    depguard:
+      rules:
+        domain:
+          files: ["**/domain/*.go"]
+          deny:
+            - pkg: github.com/omegaatt36/noccounting/internal
+              desc: domain depends on nothing of noccounting's
+        service:
+          files: ["**/internal/service/**/*.go"]
+          deny:
+            - pkg: github.com/omegaatt36/noccounting/internal/repository
+              desc: a service names what it needs as an interface, and cmd passes it in
+            - pkg: github.com/omegaatt36/noccounting/internal/app
+              desc: the apps use the services, not the other way round
+            - pkg: net/http
+              desc: requests and answers are for the apps and the repositories
+        app:
+          files: ["**/internal/app/**/*.go"]
+          deny:
+            - pkg: github.com/omegaatt36/noccounting/internal/repository
+              desc: an app reaches what is stored through a service
+        repository:
+          files: ["**/internal/repository/**/*.go"]
+          deny:
+            - pkg: github.com/omegaatt36/noccounting/internal/app
+              desc: a repository does not know who asks
+    forbidigo:
+      forbid:
+        - pattern: ^time\.Sleep$
+          msg: wait for what is meant to happen, or move the clock
+        - pattern: ^mock[A-Z]
+          msg: name a test double after what it does, as a stub, fake or spy
+    interfacebloat:
+      max: 3
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    sloglint:
+      context: scope
     errcheck:
       check-type-assertions: false
       check-blank: false

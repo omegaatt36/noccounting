@@ -99,11 +99,11 @@ func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.Recei
 		// goes as it is, labelled as what it is: a vision model that reads it
 		// (Gemini reads HEIC) would be misled by a JPEG label.
 		contentType = imageutil.ContentType(imageData)
-		slog.Warn("Failed to resize image, using original", "error", err, "content_type", contentType)
+		slog.WarnContext(ctx, "Failed to resize image, using original", "error", err, "content_type", contentType)
 		resized = imageData
 	}
 	b64Image := base64.StdEncoding.EncodeToString(resized)
-	slog.Debug("Prepared image for LLM", "original_bytes", len(imageData), "resized_bytes", len(resized))
+	slog.DebugContext(ctx, "Prepared image for LLM", "original_bytes", len(imageData), "resized_bytes", len(resized))
 
 	const maxRetries = 2
 	var lastErr error
@@ -111,7 +111,7 @@ func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.Recei
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
 			sleepDuration := a.retryBase << attempt
-			slog.Info("Retrying LLM request", "attempt", attempt, "sleep", sleepDuration)
+			slog.InfoContext(ctx, "Retrying LLM request", "attempt", attempt, "sleep", sleepDuration)
 			select {
 			case <-time.After(sleepDuration):
 			case <-ctx.Done():
@@ -180,7 +180,7 @@ func (a *Analyzer) doAnalyze(ctx context.Context, contentType, b64Image string) 
 	req.Header.Set("Authorization", "Bearer "+a.apiKey)
 	req.Header.Set("X-Request-ID", reqID)
 
-	slog.Debug("Calling LLM API", "request_id", reqID, "url", a.baseURL+"/chat/completions")
+	slog.DebugContext(ctx, "Calling LLM API", "request_id", reqID, "url", a.baseURL+"/chat/completions")
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {

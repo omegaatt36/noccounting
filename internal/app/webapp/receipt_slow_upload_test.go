@@ -18,7 +18,7 @@ type pausedReader struct {
 
 func (p *pausedReader) Read(b []byte) (int, error) {
 	if p.reads++; p.reads == 2 {
-		time.Sleep(p.pause)
+		time.Sleep(p.pause) //nolint:forbidigo // The stall is what the server's own timeouts run into.
 	}
 	return p.body.Read(b[:min(len(b), 1024)])
 }

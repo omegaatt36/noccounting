@@ -80,7 +80,7 @@ func (h *Handler) handleExpenseList(w http.ResponseWriter, r *http.Request) {
 
 	expenses, err := h.expenseService.QueryExpensesWithFilter(req.ctx, req.trip, filter)
 	if err != nil {
-		slog.Error("Failed to query expenses for the list", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to query expenses for the list", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
 	}
@@ -104,7 +104,7 @@ func (h *Handler) handleExpenseList(w http.ResponseWriter, r *http.Request) {
 	view.Filtered = filtered
 
 	if err := components.ExpenseList(view).Render(r.Context(), w); err != nil {
-		slog.Error("Failed to render the expense list", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to render the expense list", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }

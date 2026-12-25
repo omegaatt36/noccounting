@@ -180,7 +180,7 @@ func (h *Handler) trashPhoto(ctx context.Context, trip domain.Trip, photoID stri
 	trashed, err := h.expenseService.TrashReceipt(ctx, trip, photoID)
 	switch {
 	case err != nil:
-		slog.Warn("Failed to trash a receipt photo", "error", err, "file_id", photoID)
+		slog.WarnContext(ctx, "Failed to trash a receipt photo", "error", err, "file_id", photoID)
 		return "\n⚠️ 收據照片沒刪掉，還留在 TREK 的檔案裡"
 	case !trashed:
 		return "\n收據照片還有其他消費在用，所以留著"
