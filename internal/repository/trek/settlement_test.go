@@ -30,7 +30,7 @@ func TestSettlement_ReadsBalancesAndTransfersFromTREK(t *testing.T) {
 	  "settlements": [],
 	  "finalBudgets": [],
 	  "currency": "TWD",
-	  "unconverted": {"item_ids": [5], "settlement_ids": [], "currencies": ["JPY"]}
+	  "unconverted": {"item_ids": [5, 6], "settlement_ids": [2], "currencies": ["JPY"]}
 	}`
 	repo := stub.repo(t, domain.CurrencyTWD, nil)
 
@@ -39,8 +39,8 @@ func TestSettlement_ReadsBalancesAndTransfersFromTREK(t *testing.T) {
 		t.Fatalf("Settlement() error = %v", err)
 	}
 
-	if got.Currency != domain.CurrencyTWD || got.Unconverted != 1 {
-		t.Errorf("Settlement() = %+v, want TWD with the one unconverted expense counted", got)
+	if got.Currency != domain.CurrencyTWD || got.Unconverted != 3 {
+		t.Errorf("Settlement() = %+v, want TWD with the two expenses and the payment that were not converted", got)
 	}
 
 	if len(got.Balances) != 2 {

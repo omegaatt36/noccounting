@@ -84,10 +84,48 @@ func TestFinMindClient_GetRate_TWDInJPY(t *testing.T) {
 }
 
 func TestFinMindClient_GetRate_UnsupportedCurrency(t *testing.T) {
-	client := exchangerate.NewFinMindClient()
-	_, err := client.GetRate(context.Background(), domain.Currency("USD"), domain.CurrencyTWD)
-	if err == nil {
-		t.Fatal("expected error for unsupported currency")
+	var asked int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		_, _ = w.Write([]byte(`{"status":200,"data":[{"cash_sell":0.22}]}`))
+	}))
+	defer server.Close()
+	client := exchangerate.NewFinMindClientWithBaseURL(server.URL)
+
+	const usd = domain.Currency("USD")
+	for _, pair := range [][2]domain.Currency{
+		{usd, domain.CurrencyTWD}, {usd, domain.CurrencyJPY}, {domain.CurrencyTWD, usd}, {domain.CurrencyJPY, usd},
+	} {
+		if rate, err := client.GetRate(context.Background(), pair[0], pair[1]); err == nil {
+			t.Errorf("GetRate(%s, %s) = %s, want an error for a pair it has no rate for", pair[0], pair[1], rate)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("asked FinMind %d times, want none", asked)
+	}
+}
+
+// The board has no rate on weekends and holidays, so the last week is asked for.
+func TestFinMindClient_GetRate_AsksForTheLastWeek(t *testing.T) {
+	var start string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start = r.URL.Query().Get("start_date")
+		_, _ = w.Write([]byte(`{"status":200,"data":[{"cash_sell":0.21},{"cash_sell":0.22}]}`))
+	}))
+	defer server.Close()
+
+	earliest := time.Now().AddDate(0, 0, -7).Format(time.DateOnly)
+	rate, err := exchangerate.NewFinMindClientWithBaseURL(server.URL).GetRate(context.Background(), domain.CurrencyJPY, domain.CurrencyTWD)
+	if err != nil {
+		t.Fatalf("GetRate(JPY, TWD) error = %v", err)
+	}
+
+	// The day may turn over between the two clock reads.
+	if latest := time.Now().AddDate(0, 0, -7).Format(time.DateOnly); start != earliest && start != latest {
+		t.Errorf("start_date = %q, want a week ago, %s", start, earliest)
+	}
+	if !rate.Equal(decimal.NewFromFloat(0.22)) {
+		t.Errorf("GetRate(JPY, TWD) = %s, want 0.22, the latest of the two days", rate)
 	}
 }
 

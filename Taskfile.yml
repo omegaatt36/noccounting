@@ -43,6 +43,11 @@ tasks:
     cmds:
       - go test ./... -race -v
 
+  mutate:
+    desc: Break a Go file in small ways and list what no test notices, e.g. `task mutate -- internal/service/expense/service.go`
+    cmds:
+      - go run ./internal/tools/mutate {{.CLI_ARGS}}
+
   e2e:
     desc: Browser end-to-end tests alone (needs Chrome, and the generated assets from `task generate`)
     cmds:

@@ -32,7 +32,14 @@ func TestTrip_Contains(t *testing.T) {
 		})
 	}
 
-	if (domain.Trip{}).Contains(day(time.October, 3)) {
-		t.Error("an undated trip contains no day")
+	undated := map[string]domain.Trip{
+		"no dates":      {},
+		"only a start":  {StartDate: day(time.October, 1)},
+		"only a finish": {EndDate: day(time.October, 9)},
+	}
+	for name, trip := range undated {
+		if trip.HasDates() || trip.Contains(day(time.October, 3)) {
+			t.Errorf("a trip with %s has dates, want it undated", name)
+		}
 	}
 }
