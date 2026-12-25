@@ -53,6 +53,14 @@ func TestLiveT1Contract(t *testing.T) {
 		t.Fatalf("trip %d is denominated in %s, want TWD; set the trip's currency in TREK first", trip.ID, trip.Currency)
 	}
 
+	roundTrip(ctx, t, client, trip)
+}
+
+// roundTrip writes an expense with a receipt to trip, edits it, reads it back
+// after each step and removes both again.
+func roundTrip(ctx context.Context, t *testing.T, client *Client, trip domain.Trip) {
+	t.Helper()
+
 	var rawTrips json.RawMessage
 	if err := client.do(ctx, "GET", tripPathPrefix, nil, &rawTrips); err != nil {
 		t.Fatalf("reading the trip list for the record: %v", err)
