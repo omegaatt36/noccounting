@@ -254,13 +254,12 @@ func TestFinMindClient_GetRate_DoesNotUseARateThatIsTooOld(t *testing.T) {
 
 	client := exchangerate.NewFinMindClientWithBaseURL(server.URL)
 	client.SetCacheTTL(time.Nanosecond)
-	client.SetMaxStale(time.Nanosecond)
+	client.SetMaxStale(0)
 	if _, err := client.GetRate(context.Background(), domain.CurrencyJPY, domain.CurrencyTWD); err != nil {
 		t.Fatal(err)
 	}
 
 	down = true
-	time.Sleep(time.Millisecond)
 	if _, err := client.GetRate(context.Background(), domain.CurrencyJPY, domain.CurrencyTWD); err == nil {
 		t.Error("GetRate() = nil error, want a rate older than the limit refused")
 	}

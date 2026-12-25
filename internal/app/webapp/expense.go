@@ -207,7 +207,7 @@ func (h *Handler) openExpenseRequest(w http.ResponseWriter, r *http.Request, tit
 		if errors.Is(err, trip.ErrNoTrip) || errors.Is(err, trip.ErrTripNotFound) {
 			fail("找不到這趟旅行，請重新整理後再試")
 		} else {
-			slog.Error("Failed to resolve the trip", "error", err)
+			slog.ErrorContext(r.Context(), "Failed to resolve the trip", "error", err)
 			fail("讀取旅行失敗，請稍後再試")
 		}
 		return 0, domain.Trip{}, false
@@ -326,7 +326,7 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 
 	if err := h.expenseService.CreateExpense(ctx, selected, expense); err != nil {
 		h.submissions.abandon(requestID)
-		slog.Error("Failed to create expense", "error", err)
+		slog.ErrorContext(ctx, "Failed to create expense", "error", err)
 		if errors.Is(err, domain.ErrNotOnTrip) {
 			fail("付款人或分攤的人不在這趟旅行裡")
 			return
@@ -414,7 +414,7 @@ func (h *Handler) createSplit(ctx context.Context, trip domain.Trip, fields expe
 	case errors.Is(err, domain.ErrNotOnTrip):
 		return resultData{Description: "付款人或分攤的人不在這趟旅行裡"}, false
 	case err != nil:
-		slog.Error("Failed to file a split receipt", "error", err)
+		slog.ErrorContext(ctx, "Failed to file a split receipt", "error", err)
 		return resultData{Description: "新增失敗，請稍後再試"}, false
 	}
 
@@ -445,7 +445,7 @@ func (h *Handler) attachReceipt(ctx context.Context, trip domain.Trip, token str
 	if fileID == "" {
 		var err error
 		if fileID, err = h.expenseService.UploadReceiptImage(ctx, trip, image); err != nil {
-			slog.Warn("Failed to upload the receipt image; saving the expense without it", "error", err)
+			slog.WarnContext(ctx, "Failed to upload the receipt image; saving the expense without it", "error", err)
 			return "\n⚠️ 收據圖片上傳失敗，沒有附上"
 		}
 		h.receipts.setFile(token, trip.ID, fileID)
@@ -488,7 +488,7 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 			fail("找不到這筆消費，可能已經被刪除")
 			return
 		}
-		slog.Error("Failed to read the expense to update", "error", err)
+		slog.ErrorContext(ctx, "Failed to read the expense to update", "error", err)
 		fail("讀取消費失敗，請稍後再試")
 		return
 	}
@@ -514,7 +514,7 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.expenseService.UpdateExpense(ctx, selected, expense); err != nil {
-		slog.Error("Failed to update expense", "error", err)
+		slog.ErrorContext(ctx, "Failed to update expense", "error", err)
 		switch {
 		case errors.Is(err, domain.ErrNotOnTrip):
 			fail("付款人或分攤的人不在這趟旅行裡")
@@ -561,13 +561,13 @@ func (h *Handler) handleDeleteExpense(w http.ResponseWriter, r *http.Request) {
 
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
-		slog.Error("Failed to resolve trip for expense deletion", "error", err)
+		slog.ErrorContext(ctx, "Failed to resolve trip for expense deletion", "error", err)
 		http.Error(w, "trip not found", http.StatusNotFound)
 		return
 	}
 
 	if err := h.expenseService.DeleteExpense(ctx, selected, expenseID); err != nil {
-		slog.Error("Failed to delete expense", "error", err, "id", expenseID)
+		slog.ErrorContext(ctx, "Failed to delete expense", "error", err, "id", expenseID)
 		http.Error(w, "failed to delete expense", http.StatusInternalServerError)
 		return
 	}
@@ -665,7 +665,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 
 	analysis, err := h.expenseService.AnalyzeReceipt(ctx, imgBytes)
 	if err != nil {
-		slog.Error("Receipt analysis failed in webapp", "error", err)
+		slog.ErrorContext(ctx, "Receipt analysis failed in webapp", "error", err)
 		// The photo stays under a token, so an expense typed by hand can still carry it.
 		answer, status := analyzeReceiptResponse{Error: "收據辨識失敗"}, http.StatusInternalServerError
 		if errors.Is(err, domain.ErrUnsupportedCurrency) {
@@ -682,7 +682,7 @@ func (h *Handler) handleAnalyzeReceipt(w http.ResponseWriter, r *http.Request) {
 	// the trip its dates cannot be checked, and the undated-trip bounds apply.
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
-		slog.Warn("Failed to resolve the trip of a scanned receipt; checking its day without it", "error", err)
+		slog.WarnContext(ctx, "Failed to resolve the trip of a scanned receipt; checking its day without it", "error", err)
 		selected = domain.Trip{}
 	}
 	shoppedAt, dayNote := h.scannedDay(r, caller, selected, analysis)
@@ -750,7 +750,7 @@ func (h *Handler) handleReceiptDay(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
-		slog.Error("Failed to resolve the trip of a scanned receipt", "error", err)
+		slog.ErrorContext(ctx, "Failed to resolve the trip of a scanned receipt", "error", err)
 		writeJSONError(w, http.StatusNotFound, "trip not found")
 		return
 	}
@@ -776,13 +776,13 @@ func (h *Handler) handleFindDuplicate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	selected, err := h.tripFor(ctx, r)
 	if err != nil {
-		slog.Error("Failed to resolve the trip to look for a duplicate", "error", err)
+		slog.ErrorContext(ctx, "Failed to resolve the trip to look for a duplicate", "error", err)
 		writeJSONError(w, http.StatusNotFound, "trip not found")
 		return
 	}
 	found, err := h.expenseService.FindDuplicate(ctx, selected, day, currency, total)
 	if err != nil {
-		slog.Error("Failed to look for an earlier filing of the receipt", "error", err)
+		slog.ErrorContext(ctx, "Failed to look for an earlier filing of the receipt", "error", err)
 		writeJSONError(w, http.StatusInternalServerError, "failed to look for a duplicate")
 		return
 	}
@@ -817,7 +817,7 @@ func participantsOf(r *http.Request) []string {
 
 func (h *Handler) renderResult(w http.ResponseWriter, r *http.Request, data resultData) {
 	if err := components.Result(data.Success, data.Title, data.Description).Render(r.Context(), w); err != nil {
-		slog.Error("Failed to render result", "error", err)
+		slog.ErrorContext(r.Context(), "Failed to render result", "error", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 	}
 }

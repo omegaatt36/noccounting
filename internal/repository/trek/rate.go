@@ -68,14 +68,14 @@ func rateForRead(ctx context.Context, storedRate float64, expenseCurrency, baseC
 
 	if sameCurrency(expenseCurrency, baseCurrency) {
 		if hasFrozenRate(storedRate) {
-			slog.Debug("a row in the trip currency carries a foreign rate; reporting the amount as it stands",
+			slog.DebugContext(ctx, "a row in the trip currency carries a foreign rate; reporting the amount as it stands",
 				"currency", expenseCurrency, "base_currency", baseCurrency, "stored_rate", storedRate)
 		}
 		return decimal.NewFromInt(unityRate), nil
 	}
 
 	if !hasFrozenRate(storedRate) {
-		slog.Warn("a foreign row has no frozen rate; quoting it now rather than reporting it as base currency",
+		slog.WarnContext(ctx, "a foreign row has no frozen rate; quoting it now rather than reporting it as base currency",
 			"currency", expenseCurrency, "base_currency", baseCurrency, "stored_rate", storedRate)
 		return quoteRate(ctx, provider, expenseCurrency, baseCurrency)
 	}

@@ -4,12 +4,29 @@ import (
 	"testing"
 
 	"github.com/omegaatt36/noccounting/domain"
-	userrepo "github.com/omegaatt36/noccounting/internal/repository/user"
 	"github.com/omegaatt36/noccounting/internal/service/user"
 )
 
+var (
+	alice = domain.User{TelegramID: 12345, BackendUserID: "8", Nickname: "Alice"}
+	bob   = domain.User{TelegramID: 67890, BackendUserID: "9", Nickname: "Bob"}
+)
+
+type fakeUserRepo []domain.User
+
+func (r fakeUserRepo) GetUser(req domain.GetUserRequest) (*domain.User, error) {
+	for _, u := range r {
+		if req.TelegramID != nil && *req.TelegramID == u.TelegramID {
+			return &u, nil
+		}
+	}
+	return nil, domain.ErrUserNotFound
+}
+
+func (r fakeUserRepo) GetUsers() ([]domain.User, error) { return r, nil }
+
 func TestService_IsAuthorized(t *testing.T) {
-	repo := userrepo.NewRepo("12345:8:Alice")
+	repo := fakeUserRepo{alice}
 	svc := user.NewService(repo)
 	if !svc.IsAuthorized(12345) {
 		t.Error("Alice should be authorized")
@@ -20,7 +37,7 @@ func TestService_IsAuthorized(t *testing.T) {
 }
 
 func TestService_GetUser(t *testing.T) {
-	repo := userrepo.NewRepo("12345:8:Alice")
+	repo := fakeUserRepo{alice}
 	svc := user.NewService(repo)
 	telegramID := int64(12345)
 	u, err := svc.GetUser(domain.GetUserRequest{TelegramID: &telegramID})
@@ -33,7 +50,7 @@ func TestService_GetUser(t *testing.T) {
 }
 
 func TestService_GetAllUsers(t *testing.T) {
-	repo := userrepo.NewRepo("12345:8:Alice,67890:9:Bob")
+	repo := fakeUserRepo{alice, bob}
 	svc := user.NewService(repo)
 	users, err := svc.GetAllUsers()
 	if err != nil {

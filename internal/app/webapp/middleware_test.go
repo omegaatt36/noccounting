@@ -78,7 +78,7 @@ func TestRateLimiterAllowOverLimit(t *testing.T) {
 }
 
 func TestRateLimiterResetsAfterWindow(t *testing.T) {
-	window := 50 * time.Millisecond
+	const window = time.Hour
 	limiter := newRateLimiter(1, window)
 
 	ip := "192.168.1.1"
@@ -91,7 +91,9 @@ func TestRateLimiterResetsAfterWindow(t *testing.T) {
 		t.Errorf("second request within window should be blocked")
 	}
 
-	time.Sleep(window + 10*time.Millisecond)
+	limiter.mu.Lock()
+	limiter.visitors[ip].lastReset = time.Now().Add(-window - time.Second)
+	limiter.mu.Unlock()
 
 	if !limiter.allow(ip) {
 		t.Errorf("request after window should be allowed")

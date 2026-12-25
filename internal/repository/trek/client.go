@@ -154,7 +154,7 @@ func (c *Client) login(ctx context.Context) error {
 	}
 
 	c.setSession(resp.Token, resp.User.ID)
-	slog.Info("authenticated against TREK")
+	slog.InfoContext(ctx, "authenticated against TREK")
 	return nil
 }
 
@@ -168,7 +168,7 @@ func (c *Client) ListTrips(ctx context.Context) ([]domain.Trip, error) {
 	for _, entry := range resp.Trips {
 		currency, err := domain.ParseCurrency(strings.ToUpper(strings.TrimSpace(entry.Currency)))
 		if err != nil {
-			slog.Warn("leaving out a TREK trip denominated in a currency noccounting cannot account in; the supported ones are TWD and JPY",
+			slog.WarnContext(ctx, "leaving out a TREK trip denominated in a currency noccounting cannot account in; the supported ones are TWD and JPY",
 				"trip_id", entry.ID, "title", entry.Title, "currency", entry.Currency)
 			continue
 		}
@@ -244,7 +244,7 @@ func (c *Client) call(ctx context.Context, method, path string, send func(token 
 
 		if status == http.StatusUnauthorized && !didRetry {
 			didRetry = true
-			slog.Warn("TREK rejected the session token; re-authenticating once", "method", method, "path", path)
+			slog.WarnContext(ctx, "TREK rejected the session token; re-authenticating once", "method", method, "path", path)
 			if err := c.reauth(ctx, tokenUsed); err != nil {
 				return fmt.Errorf("trek re-authentication after %s %s: %w", method, path, err)
 			}

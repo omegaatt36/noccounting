@@ -92,7 +92,7 @@ func (s *Server) Addr() net.Addr {
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {
-	slog.Info("Shutting down web server...")
+	slog.InfoContext(ctx, "Shutting down web server...")
 
 	s.limiter.Stop()
 
@@ -101,7 +101,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	if err := s.server.Shutdown(ctx); err != nil {
-		slog.Error("Server shutdown error", "error", err)
+		slog.ErrorContext(ctx, "Server shutdown error", "error", err)
 		return err
 	}
 

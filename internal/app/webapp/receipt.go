@@ -34,7 +34,7 @@ func (h *Handler) handleReceiptImage(w http.ResponseWriter, r *http.Request) {
 	}
 	image, err := h.expenseService.ReceiptImage(ctx, selected, id)
 	if err != nil {
-		slog.Warn("Failed to read a receipt image", "error", err, "id", id)
+		slog.WarnContext(ctx, "Failed to read a receipt image", "error", err, "id", id)
 		http.Error(w, "receipt not found", http.StatusNotFound)
 		return
 	}
@@ -108,7 +108,7 @@ func (h *Handler) handleAttachReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.expenseService.AttachReceipt(ctx, selected, id, image); err != nil {
-		slog.Error("Failed to attach a receipt", "error", err, "id", id)
+		slog.ErrorContext(ctx, "Failed to attach a receipt", "error", err, "id", id)
 		fail(http.StatusInternalServerError, "附上收據失敗，請稍後再試")
 		return
 	}

@@ -104,17 +104,17 @@ func (r *tripRepo) CreateExpense(ctx context.Context, e *domain.Expense) error {
 	}
 
 	if math.Abs(created.Item.TotalPrice-body.TotalPrice) > storedAmountTolerance {
-		slog.Warn("TREK stored an amount other than the one noccounting sent; the expense exists without the total it was recorded with",
+		slog.WarnContext(ctx, "TREK stored an amount other than the one noccounting sent; the expense exists without the total it was recorded with",
 			"trip_id", r.tripID, "item_id", created.Item.ID, "name", e.Name,
 			"sent", body.TotalPrice, "stored", created.Item.TotalPrice)
 	}
 
 	if unlinked := unlinkedReceipts(created.Item.Receipts, body.ReceiptFileIDs); len(unlinked) > 0 {
-		slog.Warn("the expense was created but TREK did not link its receipt; the receipt image is on the trip and attached to nothing",
+		slog.WarnContext(ctx, "the expense was created but TREK did not link its receipt; the receipt image is on the trip and attached to nothing",
 			"trip_id", r.tripID, "item_id", created.Item.ID, "name", e.Name, "file_ids", unlinked)
 	}
 
-	slog.Debug("created a TREK budget item",
+	slog.DebugContext(ctx, "created a TREK budget item",
 		"trip_id", r.tripID, "item_id", created.Item.ID, "name", e.Name, "currency", e.Currency)
 	return nil
 }
@@ -150,7 +150,7 @@ func (r *tripRepo) postBudgetItem(ctx context.Context, body budgetItemRequest) (
 		if attempt == maxDeletedReplays {
 			return createdItem{}, fmt.Errorf("TREK answered %d keys in a row with items that are deleted", attempt)
 		}
-		slog.Info("TREK answered a retried create with an item deleted since; creating it anew",
+		slog.InfoContext(ctx, "TREK answered a retried create with an item deleted since; creating it anew",
 			"trip_id", r.tripID, "item_id", created.Item.ID)
 		key = fmt.Sprintf("%s.%d", idempotency.Key(ctx), attempt+1)
 	}
@@ -161,7 +161,7 @@ func (r *tripRepo) postBudgetItem(ctx context.Context, body budgetItemRequest) (
 func (r *tripRepo) listed(ctx context.Context, itemID int64) bool {
 	items, err := r.budgetItems(ctx)
 	if err != nil {
-		slog.Warn("could not check whether an item is still on the trip", "trip_id", r.tripID, "item_id", itemID, "error", err)
+		slog.WarnContext(ctx, "could not check whether an item is still on the trip", "trip_id", r.tripID, "item_id", itemID, "error", err)
 		return true
 	}
 	return slices.ContainsFunc(items, func(item budgetItem) bool { return item.ID == itemID })
@@ -454,7 +454,7 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	r.keepStoredAmount(&body, e, row.item)
 
 	if payerIDs := row.item.payerIDs(); len(payerIDs) > 1 {
-		slog.Warn("the TREK budget item was paid by several users, and this update rewrites them with the single payer noccounting records; the split is replaced by the expense's full total",
+		slog.WarnContext(ctx, "the TREK budget item was paid by several users, and this update rewrites them with the single payer noccounting records; the split is replaced by the expense's full total",
 			"trip_id", r.tripID, "item_id", itemID, "name", e.Name,
 			"paid_by", e.PaidByID, "split_payers", payerIDs)
 	}
@@ -598,11 +598,11 @@ func (r *tripRepo) putBudgetItem(ctx context.Context, itemID int64, e *domain.Ex
 	}
 
 	if math.Abs(updated.Item.TotalPrice-total) > storedAmountTolerance {
-		slog.Warn("TREK answered an edit with an amount other than the one expected; the expense no longer has the total it should",
+		slog.WarnContext(ctx, "TREK answered an edit with an amount other than the one expected; the expense no longer has the total it should",
 			"trip_id", r.tripID, "item_id", itemID, "name", e.Name,
 			"want", total, "stored", updated.Item.TotalPrice)
 	}
-	slog.Debug("updated a TREK budget item",
+	slog.DebugContext(ctx, "updated a TREK budget item",
 		"trip_id", r.tripID, "item_id", itemID, "name", e.Name, "currency", e.Currency)
 	return nil
 }
@@ -635,7 +635,7 @@ func (r *tripRepo) storedRowOf(ctx context.Context, itemID int64) (storedRow, er
 		if item.ID == itemID {
 			_, text := decodeNote(item.Note)
 			if strings.HasPrefix(text, legacyTicketPrefix) {
-				slog.Debug("the stored note carries TREK's own receipt payload, which is not text and is not written back as a note",
+				slog.DebugContext(ctx, "the stored note carries TREK's own receipt payload, which is not text and is not written back as a note",
 					"trip_id", r.tripID, "item_id", itemID)
 				text = ""
 			}
@@ -643,7 +643,7 @@ func (r *tripRepo) storedRowOf(ctx context.Context, itemID int64) (storedRow, er
 		}
 	}
 
-	slog.Warn("the budget item an update names is not in the listing, so its note can only be written from the method",
+	slog.WarnContext(ctx, "the budget item an update names is not in the listing, so its note can only be written from the method",
 		"trip_id", r.tripID, "item_id", itemID)
 	return storedRow{}, nil
 }
@@ -671,7 +671,7 @@ func (r *tripRepo) DeleteExpense(ctx context.Context, id string) error {
 		return fmt.Errorf("TREK answered the delete of its budget item %d without saying it removed it", itemID)
 	}
 
-	slog.Info("deleted a TREK budget item, permanently", "trip_id", r.tripID, "item_id", itemID)
+	slog.InfoContext(ctx, "deleted a TREK budget item, permanently", "trip_id", r.tripID, "item_id", itemID)
 	return nil
 }
 
@@ -706,7 +706,7 @@ func (r *tripRepo) listExpenses(ctx context.Context) ([]readExpense, error) {
 	for _, item := range items {
 		decoded, err := r.expenseFrom(ctx, item)
 		if err != nil {
-			slog.Warn("skipping a TREK budget item that could not be read; it is missing from every total",
+			slog.WarnContext(ctx, "skipping a TREK budget item that could not be read; it is missing from every total",
 				"trip_id", r.tripID, "item_id", item.ID, "name", item.Name,
 				"expense_date", item.ExpenseDate, "currency", item.Currency, "error", err)
 			continue
@@ -714,7 +714,7 @@ func (r *tripRepo) listExpenses(ctx context.Context) ([]readExpense, error) {
 		read = append(read, decoded)
 	}
 
-	slog.Debug("read the TREK budget", "trip_id", r.tripID,
+	slog.DebugContext(ctx, "read the TREK budget", "trip_id", r.tripID,
 		"items", len(items), "readable", len(read))
 	return read, nil
 }
@@ -747,7 +747,7 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 
 	method, text := decodeNote(item.Note)
 	if text != "" {
-		slog.Debug("a budget item carries free-form note text noccounting's domain has no field for",
+		slog.DebugContext(ctx, "a budget item carries free-form note text noccounting's domain has no field for",
 			"trip_id", r.tripID, "item_id", item.ID, "text", text)
 	}
 
@@ -756,7 +756,7 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 
 	lines := decodeTicketJSON(item.TicketJSON, currency)
 	if len(lines) == 0 && strings.TrimSpace(item.TicketJSON) != "" {
-		slog.Debug("a budget item carries a receipt noccounting could not read, so its expense is reported with no lines",
+		slog.DebugContext(ctx, "a budget item carries a receipt noccounting could not read, so its expense is reported with no lines",
 			"trip_id", r.tripID, "item_id", item.ID, "name", item.Name)
 	}
 

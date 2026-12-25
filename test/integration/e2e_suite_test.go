@@ -404,8 +404,6 @@ func (s *WebAppE2ESuite) Test08_ServerLifecycle() {
 	err = srv.Start()
 	s.Require().NoError(err)
 
-	time.Sleep(20 * time.Millisecond)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 

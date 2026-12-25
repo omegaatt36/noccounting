@@ -17,6 +17,7 @@ type ExpenseFilter struct {
 	Limit    *int
 }
 
+//nolint:interfacebloat // Older than the limit; what each caller needs of it is for a change of its own.
 type AccountingRepo interface {
 	CreateExpense(ctx context.Context, trip domain.Trip, expense *domain.Expense) error
 	QueryExpenses(ctx context.Context, trip domain.Trip) ([]domain.Expense, error)

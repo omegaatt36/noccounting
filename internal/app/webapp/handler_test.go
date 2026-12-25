@@ -174,10 +174,10 @@ func (singleTrip) ListTrips(context.Context) ([]domain.Trip, error) {
 func newTestTrips() *trip.Service { return trip.NewService(singleTrip{}) }
 
 func TestHandleHealth(t *testing.T) {
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -199,10 +199,10 @@ func TestHandleHealth(t *testing.T) {
 }
 
 func TestHandleIndex(t *testing.T) {
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -228,10 +228,10 @@ func TestHandleIndex(t *testing.T) {
 }
 
 func TestHandleCreateExpenseMissingInitData(t *testing.T) {
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -261,10 +261,10 @@ func TestHandleCreateExpenseMissingInitData(t *testing.T) {
 }
 
 func TestHandleCreateExpenseInvalidInitData(t *testing.T) {
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -296,10 +296,10 @@ func TestHandleCreateExpenseInvalidInitData(t *testing.T) {
 
 func TestHandleCreateExpenseUnauthorizedUser(t *testing.T) {
 	botToken := "test-token"
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -338,7 +338,7 @@ func TestHandleCreateExpenseUnauthorizedUser(t *testing.T) {
 func TestHandleCreateExpenseMissingName(t *testing.T) {
 	botToken := "test-token"
 	telegramID := int64(123456789)
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{
 		users: map[int64]*domain.User{
 			telegramID: {
@@ -350,7 +350,7 @@ func TestHandleCreateExpenseMissingName(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -388,7 +388,7 @@ func TestHandleCreateExpenseMissingName(t *testing.T) {
 func TestHandleCreateExpenseMissingPrice(t *testing.T) {
 	botToken := "test-token"
 	telegramID := int64(123456789)
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{
 		users: map[int64]*domain.User{
 			telegramID: {
@@ -400,7 +400,7 @@ func TestHandleCreateExpenseMissingPrice(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -438,7 +438,7 @@ func TestHandleCreateExpenseMissingPrice(t *testing.T) {
 func TestHandleCreateExpenseInvalidPrice(t *testing.T) {
 	botToken := "test-token"
 	telegramID := int64(123456789)
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{
 		users: map[int64]*domain.User{
 			telegramID: {
@@ -450,7 +450,7 @@ func TestHandleCreateExpenseInvalidPrice(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -491,7 +491,7 @@ func TestHandleCreateExpenseWithPaidBy(t *testing.T) {
 	telegramID1 := int64(123456789)
 	telegramID2 := int64(987654321)
 
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{
 		users: map[int64]*domain.User{
 			telegramID1: {
@@ -509,7 +509,7 @@ func TestHandleCreateExpenseWithPaidBy(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -549,7 +549,7 @@ func TestHandleCreateExpenseWithPaidBy(t *testing.T) {
 func TestHandleCreateExpenseRepositoryError(t *testing.T) {
 	botToken := "test-token"
 	telegramID := int64(123456789)
-	mockRepo := &stubAccountingRepo{createErr: context.DeadlineExceeded}
+	repo := &stubAccountingRepo{createErr: context.DeadlineExceeded}
 	fakeUserRepo := &fakeUserRepo{
 		users: map[int64]*domain.User{
 			telegramID: {
@@ -561,7 +561,7 @@ func TestHandleCreateExpenseRepositoryError(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), botToken, false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -599,10 +599,10 @@ func TestHandleCreateExpenseRepositoryError(t *testing.T) {
 
 func TestRegisterRoutes(t *testing.T) {
 	mux := http.NewServeMux()
-	mockRepo := &stubAccountingRepo{}
+	repo := &stubAccountingRepo{}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", false)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -642,7 +642,7 @@ func TestRegisterRoutes(t *testing.T) {
 
 func TestHandleExportCSVDevMode(t *testing.T) {
 	telegramID := int64(123456789)
-	mockRepo := &stubAccountingRepo{
+	repo := &stubAccountingRepo{
 		expenses: []domain.Expense{
 			{
 				ID:        "expense-1",
@@ -667,7 +667,7 @@ func TestHandleExportCSVDevMode(t *testing.T) {
 		},
 	}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", true)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)
@@ -707,12 +707,12 @@ func TestHandleExportCSVDevMode(t *testing.T) {
 }
 
 func TestHandleExportCSVEmpty(t *testing.T) {
-	mockRepo := &stubAccountingRepo{
+	repo := &stubAccountingRepo{
 		expenses: []domain.Expense{},
 	}
 	fakeUserRepo := &fakeUserRepo{users: make(map[int64]*domain.User)}
 	userService := user.NewService(fakeUserRepo)
-	expenseService := expense.NewService(mockRepo, nil, nil)
+	expenseService := expense.NewService(repo, nil, nil)
 	handler, err := NewHandler(userService, expenseService, newTestTrips(), "test-token", true)
 	if err != nil {
 		t.Fatalf("failed to create handler: %v", err)

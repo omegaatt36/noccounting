@@ -13,7 +13,7 @@ import (
 )
 
 func TestAnalyzer_Analyze(t *testing.T) {
-	mockResponse := map[string]any{
+	response := map[string]any{
 		"choices": []map[string]any{
 			{
 				"message": map[string]any{
@@ -30,7 +30,7 @@ func TestAnalyzer_Analyze(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer test-key" {
 			t.Errorf("unexpected auth: %s", r.Header.Get("Authorization"))
 		}
-		if err := json.NewEncoder(w).Encode(mockResponse); err != nil {
+		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Errorf("encode response: %v", err)
 		}
 	}))
@@ -93,12 +93,12 @@ func TestAnalyzer_Analyze_APIError(t *testing.T) {
 }
 
 func TestAnalyzer_Analyze_EmptyChoices(t *testing.T) {
-	mockResponse := map[string]any{
+	response := map[string]any{
 		"choices": []map[string]any{},
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewEncoder(w).Encode(mockResponse); err != nil {
+		if err := json.NewEncoder(w).Encode(response); err != nil {
 			t.Errorf("encode response: %v", err)
 		}
 	}))

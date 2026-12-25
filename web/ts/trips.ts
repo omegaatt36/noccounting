@@ -89,7 +89,8 @@ function renderTrips(ctx: TelegramContext, data: Bootstrap): void {
     option.selected = trip.id === data.current;
     select.appendChild(option);
   }
-  setTrip(data.trips.find((trip) => trip.id === data.current) ?? data.trips[0]);
+  const selected = data.trips.find((trip) => trip.id === data.current) ?? data.trips[0];
+  if (selected) setTrip(selected);
 
   select.onchange = async () => {
     const previousId = document.body.dataset.tripId ?? "";

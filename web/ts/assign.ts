@@ -409,9 +409,10 @@ function oweNote(people: Member[], totals: Map<string, number>, currency: string
   const payer = ($("paid-by-select") as HTMLSelectElement | null)?.selectedOptions[0]?.dataset.member;
   if (!payer) return "";
   const owing = people.filter((m) => m.id !== payer && (totals.get(m.id) ?? 0) > 0);
-  if (owing.length === 0) return "不用還錢";
-  if (owing.length > 1) return "";
-  return `${owing[0].name} 還 ${payerName()} 約 ${symbol(currency)}${(totals.get(owing[0].id) ?? 0).toLocaleString()}`;
+  const [one, ...others] = owing;
+  if (!one) return "不用還錢";
+  if (others.length > 0) return "";
+  return `${one.name} 還 ${payerName()} 約 ${symbol(currency)}${(totals.get(one.id) ?? 0).toLocaleString()}`;
 }
 
 function setOwner(index: number, owner: string | null): void {

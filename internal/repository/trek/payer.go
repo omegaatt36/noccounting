@@ -231,7 +231,7 @@ func (r *PayerResolver) fetchRoster(ctx context.Context) (*Roster, error) {
 	}
 
 	r.roster, r.fetchedAt = roster, time.Now()
-	slog.Debug("read the TREK trip roster", "trip_id", r.tripID, "users", len(roster.members))
+	slog.DebugContext(ctx, "read the TREK trip roster", "trip_id", r.tripID, "users", len(roster.members))
 	return roster, nil
 }
 
