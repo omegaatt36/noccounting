@@ -234,7 +234,7 @@ func (r receiptResponse) toDomain() (*domain.ReceiptAnalysis, error) {
 		items = append(items, domain.ReceiptItem{
 			Name:     item.Name,
 			NameZH:   item.NameZH,
-			Price:    int64(math.Round(item.Price)),
+			Price:    linePrice(item.Price),
 			Category: parseCategory(item.Category),
 		})
 	}
@@ -321,6 +321,15 @@ func amount(raw float64) uint64 {
 		return 0
 	}
 	return uint64(math.Round(raw))
+}
+
+// linePrice is a line's price in whole currency units, negative for a discount,
+// or zero for what is not one.
+func linePrice(raw float64) int64 {
+	if raw < 0 {
+		return -int64(amount(-raw))
+	}
+	return int64(amount(raw))
 }
 
 type receiptResponse struct {
