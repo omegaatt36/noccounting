@@ -66,6 +66,16 @@ func TestSplitTicketLines_GivesTheLeftoverToTheLowestIDs(t *testing.T) {
 	}
 }
 
+func TestSplitTicketLines_LinesNobodyIsOnStillCountTowardsTheTotal(t *testing.T) {
+	got, err := splitTicketLines([]ticketLine{{Name: "lotion", Price: "1000"}, {Name: "bag", Price: "10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.total != 101000 || len(got.shares) != 0 {
+		t.Errorf("split = %+v, want 1010 that nobody owes", got)
+	}
+}
+
 func TestSplitTicketLines_ALineForNobodyIsCarriedByEveryoneOnTheReceipt(t *testing.T) {
 	got, err := splitTicketLines([]ticketLine{
 		{Name: "lotion", Price: "1000", Parts: []int64{8}},

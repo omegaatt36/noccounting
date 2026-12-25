@@ -30,7 +30,7 @@ func TestAnalyzeReceipt_ReadsAtMostThreeAtOnce(t *testing.T) {
 	analyzer := &blockingAnalyzer{started: make(chan struct{}, 10), release: make(chan struct{})}
 	svc := NewService(&spyRepo{}, nil, analyzer)
 
-	const photos = 5
+	const photos, atOnce = 5, 3
 	var wg sync.WaitGroup
 	errs := make(chan error, photos)
 	for range photos {
@@ -40,12 +40,15 @@ func TestAnalyzeReceipt_ReadsAtMostThreeAtOnce(t *testing.T) {
 		})
 	}
 
-	for range maxConcurrentAnalyses {
+	for range atOnce {
 		<-analyzer.started
+	}
+	if got := cap(svc.analyses); got != atOnce {
+		t.Errorf("%d receipts can be read at once, want %d", got, atOnce)
 	}
 	select {
 	case <-analyzer.started:
-		t.Fatalf("a fourth receipt was read while %d were still being read", maxConcurrentAnalyses)
+		t.Fatalf("a fourth receipt was read while %d were still being read", atOnce)
 	default:
 	}
 
@@ -57,7 +60,7 @@ func TestAnalyzeReceipt_ReadsAtMostThreeAtOnce(t *testing.T) {
 			t.Errorf("AnalyzeReceipt() error = %v, want every queued receipt read", err)
 		}
 	}
-	if got := maxConcurrentAnalyses + len(analyzer.started); got != photos {
+	if got := atOnce + len(analyzer.started); got != photos {
 		t.Errorf("receipts read = %d, want %d", got, photos)
 	}
 }

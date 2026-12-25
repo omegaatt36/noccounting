@@ -975,6 +975,8 @@ func TestReceiptDay(t *testing.T) {
 		{name: "a day after today", printed: day(12, 23), trip: dated, want: today},
 		{name: "today itself", printed: today, trip: dated, want: today},
 		{name: "a recent day on an undated trip", printed: day(10, 1), want: day(10, 1)},
+		{name: "a year and a day ago on an undated trip", printed: time.Date(2025, 12, 20, 0, 0, 0, 0, time.UTC), want: time.Date(2025, 12, 20, 0, 0, 0, 0, time.UTC)},
+		{name: "a day longer ago than that", printed: time.Date(2025, 12, 19, 0, 0, 0, 0, time.UTC), want: today},
 		{name: "a misread year on an undated trip", printed: time.Date(2016, 12, 18, 0, 0, 0, 0, time.UTC), want: today},
 	}
 	for _, tt := range tests {

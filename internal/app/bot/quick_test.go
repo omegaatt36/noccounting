@@ -1,12 +1,14 @@
 package bot
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	tele "gopkg.in/telebot.v4"
 
 	"github.com/omegaatt36/noccounting/domain"
+	"github.com/omegaatt36/noccounting/internal/service/trip"
 )
 
 func TestParseQuickExpense(t *testing.T) {
@@ -81,5 +83,44 @@ func TestHandleText_GroupMessagesAreNotExpenses(t *testing.T) {
 	}
 	if len(ctx.sentMsgs) != 0 || h.receipts.Count(testTelegramUserID) != 0 {
 		t.Errorf("a group message became a card: %v", ctx.sentMsgs)
+	}
+}
+
+type yenTrip struct{}
+
+func (yenTrip) ListTrips(context.Context) ([]domain.Trip, error) {
+	return []domain.Trip{{ID: 9, Title: "關西", Currency: domain.CurrencyJPY}}, nil
+}
+
+func TestHandleText_ALineIsInTheTripsCurrencyUnlessItSaysAnother(t *testing.T) {
+	for line, want := range map[string]domain.Currency{
+		"拉麵 1200":     domain.CurrencyJPY,
+		"拉麵 1200 TWD": domain.CurrencyTWD,
+	} {
+		repo := &spyAccountingRepo{}
+		h := newTestHandler(repo, nil)
+		h.tripService = trip.NewService(yenTrip{})
+		api := &spyBotAPI{}
+
+		typeText(t, h, api, line)
+		receiptTap(t, h, api, receiptData("single", onlyPendingReceipt(t, h)))
+
+		if len(repo.createdExpenses) != 1 || repo.createdExpenses[0].Currency != want {
+			t.Errorf("%q filed %+v, want one expense in %s", line, repo.createdExpenses, want)
+		}
+	}
+}
+
+func TestHandleText_ALineLikeOneAlreadyFiledSaysSo(t *testing.T) {
+	repo := &spyAccountingRepo{}
+	h := newTestHandler(repo, nil)
+	today := h.userService.Today(testTelegramUserID, testTrip)
+	repo.expenses = []domain.Expense{{Name: "松屋", Price: 1200, Currency: testTrip.Currency, ShoppedAt: today}}
+	api := &spyBotAPI{}
+
+	typeText(t, h, api, "拉麵 1200")
+
+	if len(api.sent) != 1 || !strings.Contains(api.sent[0].(string), "已經有一筆一樣金額的「松屋」") {
+		t.Errorf("sent %v, want the card to warn of 松屋", api.sent)
 	}
 }
