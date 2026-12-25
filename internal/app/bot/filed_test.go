@@ -3,6 +3,7 @@ package bot
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -230,5 +231,21 @@ func TestUndoFiled_APhotoThatStaysIsOnlyMentioned(t *testing.T) {
 
 	if len(repo.deletedExpenseIDs) != 1 || !strings.Contains(api.lastEdit(), "已撤銷，刪除了 1 筆") || !strings.Contains(api.lastEdit(), "還留在 TREK") {
 		t.Errorf("deleted %v and card = %q, want the undo done and the photo mentioned", repo.deletedExpenseIDs, api.lastEdit())
+	}
+}
+
+func TestUndo_TakesALineDeletedSinceAsUndone(t *testing.T) {
+	repo := &spyAccountingRepo{uploadResult: "77"}
+	h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	id, api := fileOne(t, h, "single")
+	repo.deleteErr = fmt.Errorf("deleting: %w", domain.ErrExpenseNotFound)
+
+	filedCallback(t, h, api, "undo_confirm", id)
+
+	if !strings.Contains(api.lastEdit(), "已撤銷") || h.filed.Get(testTelegramUserID, id) != nil {
+		t.Errorf("card became %q, want it undone", api.lastEdit())
+	}
+	if !slices.Equal(repo.trashedFiles, []string{"77"}) {
+		t.Errorf("trashed %v, want the photo", repo.trashedFiles)
 	}
 }

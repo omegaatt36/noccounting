@@ -20,3 +20,19 @@ func Key(ctx context.Context) string {
 	key, _ := ctx.Value(keyType{}).(string)
 	return key
 }
+
+type retryType struct{}
+
+// WithRetry says the context's write was tried before and seemed to fail. That
+// try may have gone through with only its answer lost, and what it wrote may
+// have been deleted since, so the answer the backend kept for the key is no
+// proof that the write is there.
+func WithRetry(ctx context.Context) context.Context {
+	return context.WithValue(ctx, retryType{}, true)
+}
+
+// Retried reports what WithRetry said.
+func Retried(ctx context.Context) bool {
+	retried, _ := ctx.Value(retryType{}).(bool)
+	return retried
+}

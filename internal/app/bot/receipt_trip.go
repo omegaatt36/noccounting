@@ -112,11 +112,7 @@ func (h *Handler) moveReceipt(c tele.Context, id string, args []string) error {
 	}
 	_ = c.Respond(&tele.CallbackResponse{Text: "已換到「" + truncate(target.Title, 40) + "」，之後的收據請用 /trip 切換"})
 
-	if uploaded != "" {
-		if _, err := h.expenseService.TrashReceipt(ctx, from, uploaded); err != nil {
-			slog.Warn("Failed to trash the photo of a receipt that moved to another trip", "error", err, "file_id", uploaded)
-		}
-	}
+	h.trashPhoto(ctx, from, uploaded)
 	h.checkTrips(userID, id)
 	h.recheckDuplicate(userID, id)
 	msg, keyboard, ok := h.renderPending(userID, id, nil)

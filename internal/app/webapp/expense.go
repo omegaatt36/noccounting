@@ -275,7 +275,8 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 		fail("無法解析表單")
 		return
 	}
-	if prev, first := h.submissions.begin(requestID); !first {
+	prev, first := h.submissions.begin(requestID)
+	if !first {
 		if !prev.done {
 			fail("上一次送出還在處理中，請稍後到明細確認")
 			return
@@ -290,6 +291,9 @@ func (h *Handler) handleCreateExpense(w http.ResponseWriter, r *http.Request) {
 	// submissions forgets a request id when the process restarts; TREK keeps the
 	// key, so a form re-sent after a restart still files nothing twice.
 	ctx = idempotency.WithKey(ctx, requestID)
+	if prev.failed {
+		ctx = idempotency.WithRetry(ctx)
+	}
 
 	expense := &domain.Expense{
 		Name:           fields.name,

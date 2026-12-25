@@ -551,6 +551,68 @@ func TestCreateExpense_IdempotencyKey(t *testing.T) {
 	})
 }
 
+func TestCreateExpense_RetryAnsweredWithADeletedItemCreatesItAnew(t *testing.T) {
+	tests := []struct {
+		name     string
+		retried  bool
+		listedID int
+		wantKeys []string
+	}{
+		{name: "the item is still on the trip", retried: true, listedID: 42, wantKeys: []string{"noccounting:card-1"}},
+		{name: "a first try is not checked", listedID: 7, wantKeys: []string{"noccounting:card-1"}},
+		{
+			name: "the item was deleted", retried: true, listedID: 7,
+			wantKeys: []string{"noccounting:card-1", "noccounting:card-1.2", "noccounting:card-1.3", "noccounting:card-1.4", "noccounting:card-1.5"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			stub.replyBody = `{"item":{"id":42,"total_price":1200}}`
+			stub.listing = listingOf(t, map[string]any{"id": tt.listedID})
+			repo := stub.repo(t, domain.CurrencyTWD, nil)
+			ctx := idempotency.WithKey(context.Background(), "card-1")
+			if tt.retried {
+				ctx = idempotency.WithRetry(ctx)
+			}
+
+			err := repo.CreateExpense(ctx, ramen())
+
+			var keys []string
+			for _, create := range stub.creates() {
+				keys = append(keys, create.idempotencyKey)
+			}
+			if !slices.Equal(keys, tt.wantKeys) {
+				t.Errorf("creates went out under %v, want %v", keys, tt.wantKeys)
+			}
+			// The stub answers every key with item 42, so the deleted one never comes back.
+			if gaveUp := len(tt.wantKeys) > 1; (err != nil) != gaveUp {
+				t.Errorf("CreateExpense() error = %v, want one: %v", err, gaveUp)
+			}
+		})
+	}
+}
+
+func TestCreateExpense_AFailedCreateIsNotHiddenByTheCachedBudget(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.reply = http.StatusBadGateway
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	if _, err := repo.QueryExpenses(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := repo.CreateExpense(context.Background(), ramen()); err == nil {
+		t.Fatal("CreateExpense() = nil, want TREK's 502")
+	}
+	if _, err := repo.QueryExpenses(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if reads := stub.budgetReads(); len(reads) != 2 {
+		t.Errorf("budget reads = %d, want 2: the create may have gone through", len(reads))
+	}
+}
+
 func TestCreateExpense_OmitsThePayersKeyWhenThereIsNoPayer(t *testing.T) {
 	stub := newCreateStub(t)
 	repo := stub.repo(t, domain.CurrencyTWD, nil)
@@ -2184,6 +2246,9 @@ func TestDeleteExpense_ReportsARowTREKDoesNotHave(t *testing.T) {
 	err := repo.DeleteExpense(context.Background(), updateItemID)
 	if err == nil {
 		t.Fatal("DeleteExpense() = nil, want TREK's 404")
+	}
+	if !errors.Is(err, domain.ErrExpenseNotFound) {
+		t.Errorf("DeleteExpense() error = %v, want ErrExpenseNotFound", err)
 	}
 	var apiErr *trek.APIError
 	if !errors.As(err, &apiErr) {

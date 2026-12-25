@@ -130,8 +130,13 @@ func (h *Handler) handleCancel(c tele.Context) error {
 		}
 		return c.Send("❌ 已取消操作")
 	}
-	if dropped := h.receipts.Clear(userID); dropped > 0 {
-		return c.Send(fmt.Sprintf("❌ 已取消操作，%d 張待確認的收據也一併取消", dropped))
+	if dropped := h.receipts.Clear(userID); len(dropped) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		for _, receipt := range dropped {
+			h.trashPhoto(ctx, receipt.Trip, receipt.ReceiptURL)
+		}
+		return c.Send(fmt.Sprintf("❌ 已取消操作，%d 張待確認的收據也一併取消", len(dropped)))
 	}
 	return c.Send("❌ 已取消操作")
 }

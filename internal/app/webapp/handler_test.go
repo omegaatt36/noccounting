@@ -24,6 +24,7 @@ type stubAccountingRepo struct {
 	members    []domain.Member
 	created    []*domain.Expense
 	createKeys []string
+	retries    []bool
 	updated    []*domain.Expense
 	updateErr  error
 	deleted    []string
@@ -42,6 +43,7 @@ type stubAccountingRepo struct {
 
 func (m *stubAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
 	m.createKeys = append(m.createKeys, idempotency.Key(ctx))
+	m.retries = append(m.retries, idempotency.Retried(ctx))
 	if m.createErr == nil {
 		m.trips = append(m.trips, selected)
 		m.created = append(m.created, expense)

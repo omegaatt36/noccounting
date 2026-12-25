@@ -28,6 +28,7 @@ type spyAccountingRepo struct {
 	mu                sync.Mutex
 	createErr         error
 	createKeys        []string
+	retries           []bool
 	updateErr         error
 	deleteErr         error
 	trips             []domain.Trip
@@ -47,6 +48,7 @@ type spyAccountingRepo struct {
 
 func (m *spyAccountingRepo) CreateExpense(ctx context.Context, selected domain.Trip, expense *domain.Expense) error {
 	m.createKeys = append(m.createKeys, idempotency.Key(ctx))
+	m.retries = append(m.retries, idempotency.Retried(ctx))
 	if m.createErr != nil {
 		return m.createErr
 	}
