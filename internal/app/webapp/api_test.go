@@ -706,6 +706,9 @@ func TestHandleCreateExpense_FailedRequestMayBeSentAgain(t *testing.T) {
 	if strings.Contains(retry.Body.String(), "重複送出已略過") {
 		t.Error("a retry of a request that failed was taken for a repeat")
 	}
+	if !slices.Equal(repo.retries, []bool{false, true}) {
+		t.Errorf("sent as retries: %v, want only the second", repo.retries)
+	}
 }
 
 func TestHandleDashboard_ShowsATinyShareInsteadOfHidingIt(t *testing.T) {

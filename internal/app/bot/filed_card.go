@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -110,8 +111,7 @@ func (h *Handler) handleFiledCallback(c tele.Context, data string) error {
 		if card == nil {
 			return nil
 		}
-		_, err := c.Bot().Edit(card, card.Text, keyboard)
-		return err
+		return show(c, card, card.Text, keyboard)
 
 	case "keep":
 		filed := h.filed.Get(userID, id)
@@ -122,8 +122,7 @@ func (h *Handler) handleFiledCallback(c tele.Context, data string) error {
 		if card == nil {
 			return nil
 		}
-		_, err := c.Bot().Edit(card, card.Text, filedKeyboard(id, filed))
-		return err
+		return show(c, card, card.Text, filedKeyboard(id, filed))
 
 	case "undo_confirm":
 		filed := h.filed.Take(userID, id)
@@ -143,7 +142,9 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 	card := c.Message()
 	var kept []domain.Expense
 	for _, exp := range filed.Expenses {
-		if err := h.expenseService.DeleteExpense(ctx, filed.Trip, exp.ID); err != nil {
+		err := h.expenseService.DeleteExpense(ctx, filed.Trip, exp.ID)
+		// One deleted since, with /edit or in TREK, is as undone as it gets.
+		if err != nil && !errors.Is(err, domain.ErrExpenseNotFound) {
 			slog.Error("Failed to undo a filed receipt line", "error", err, "expense_id", exp.ID)
 			kept = append(kept, exp)
 		}
@@ -151,7 +152,7 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 
 	if len(kept) == 0 {
 		_ = c.Respond(&tele.CallbackResponse{Text: "已撤銷"})
-		note := fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses)) + h.trashPhoto(ctx, filed)
+		note := fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses)) + h.trashPhoto(ctx, filed.Trip, filed.PhotoID)
 		return show(c, card, withNote(card, note))
 	}
 
@@ -168,17 +169,18 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 	return show(c, card, withNote(card, sb.String()), filedKeyboard(id, remaining))
 }
 
-// trashPhoto moves the photo of a receipt just undone to TREK's trash and says
-// so for the card. The expenses are gone either way, so a photo that stays is
-// only worth a line.
-func (h *Handler) trashPhoto(ctx context.Context, filed *FiledReceipt) string {
-	if filed.PhotoID == "" {
+// trashPhoto moves the uploaded photo of a receipt just undone or cancelled to
+// TREK's trash and says so for the card; it does nothing for one that was never
+// uploaded. The receipt is gone either way, so a photo that stays is only worth
+// a line.
+func (h *Handler) trashPhoto(ctx context.Context, trip domain.Trip, photoID string) string {
+	if photoID == "" {
 		return ""
 	}
-	trashed, err := h.expenseService.TrashReceipt(ctx, filed.Trip, filed.PhotoID)
+	trashed, err := h.expenseService.TrashReceipt(ctx, trip, photoID)
 	switch {
 	case err != nil:
-		slog.Warn("Failed to trash the photo of an undone receipt", "error", err, "file_id", filed.PhotoID)
+		slog.Warn("Failed to trash a receipt photo", "error", err, "file_id", photoID)
 		return "\n⚠️ 收據照片沒刪掉，還留在 TREK 的檔案裡"
 	case !trashed:
 		return "\n收據照片還有其他消費在用，所以留著"

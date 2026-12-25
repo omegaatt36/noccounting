@@ -261,7 +261,8 @@ type ReceiptResult struct {
 
 // CreateFromAnalysis treats a split that files some lines and loses others as no error: the result names both. Filing nothing is one.
 func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req ReceiptRequest) (ReceiptResult, error) {
-	var result ReceiptResult
+	// Kept for every failure below, so that the next try links the same photo.
+	result := ReceiptResult{ReceiptURL: req.ReceiptURL}
 	analysis := req.Analysis
 
 	// Refused before the image is uploaded, which would otherwise be left on the

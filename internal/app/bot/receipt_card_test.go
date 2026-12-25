@@ -248,6 +248,9 @@ func TestFileReceipt_AFailureKeepsTheCardToPressAgain(t *testing.T) {
 	if len(repo.createKeys) != 2 || repo.createKeys[0] == "" || repo.createKeys[0] != repo.createKeys[1] {
 		t.Errorf("keys = %q, want the same one for the same write", repo.createKeys)
 	}
+	if !slices.Equal(repo.retries, []bool{false, true}) {
+		t.Errorf("sent as retries: %v, want only the second", repo.retries)
+	}
 }
 
 func TestFileReceipt_AChangedCardIsAnotherWrite(t *testing.T) {
@@ -263,5 +266,34 @@ func TestFileReceipt_AChangedCardIsAnotherWrite(t *testing.T) {
 
 	if len(repo.createKeys) != 2 || repo.createKeys[0] == repo.createKeys[1] {
 		t.Errorf("keys = %q, want TREK not to answer the new amount with the old filing", repo.createKeys)
+	}
+}
+
+func TestCancelReceipt_TrashesThePhotoAFailedFilingUploaded(t *testing.T) {
+	tests := []struct {
+		name   string
+		cancel func(h *Handler, api *spyBotAPI, id string) error
+	}{
+		{name: "from its card", cancel: func(h *Handler, api *spyBotAPI, id string) error {
+			return h.handleReceiptCallback(newCallbackContext(api, receiptData("cancel", id)), receiptData("cancel", id))
+		}},
+		{name: "with /cancel", cancel: func(h *Handler, api *spyBotAPI, _ string) error {
+			return h.handleCancel(newCallbackContext(api, ""))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &spyAccountingRepo{createErr: errors.New("trek down"), uploadResult: "77"}
+			h := newTestHandler(repo, &stubReceiptAnalyzer{result: newTestAnalysis()})
+			id, api := fileOne(t, h, "single")
+
+			if err := tt.cancel(h, api, id); err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(repo.trashedFiles, []string{"77"}) {
+				t.Errorf("trashed %v, want the photo nothing links", repo.trashedFiles)
+			}
+		})
 	}
 }

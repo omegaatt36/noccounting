@@ -262,12 +262,17 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		return h.moveReceipt(c, id, parts[3:])
 
 	case "cancel":
-		if h.receipts.Take(userID, id) == nil {
+		receipt := h.receipts.Take(userID, id)
+		if receipt == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
 		h.dropReceiptPrompt(userID, id)
 		_ = c.Respond(&tele.CallbackResponse{Text: "已取消"})
-		return show(c, c.Message(), withNote(c.Message(), "❌ 已取消這張收據"))
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		// A filing that failed may have uploaded the photo already.
+		note := "❌ 已取消這張收據" + h.trashPhoto(ctx, receipt.Trip, receipt.ReceiptURL)
+		return show(c, c.Message(), withNote(c.Message(), note))
 
 	case "toggle_method":
 		var method domain.PaymentMethod
@@ -279,11 +284,7 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
 		_ = c.Respond(&tele.CallbackResponse{Text: "付款方式切換為: " + format.PaymentLabel(method)})
-		if originalMsg := c.Message(); originalMsg != nil {
-			_, err := c.Bot().Edit(originalMsg, msg, keyboard)
-			return err
-		}
-		return c.Send(msg, keyboard)
+		return show(c, c.Message(), msg, keyboard)
 
 	case "single", "split":
 		// A second tap on the same button finds the receipt already taken, so it
@@ -364,6 +365,9 @@ func (h *Handler) fileOnCard(telegramUserID int64, receipt *PendingReceipt, spli
 	// A filing whose answer was lost may have gone through; under the same key
 	// TREK answers the next try with it instead of filing the receipt twice.
 	ctx = idempotency.WithKey(ctx, filingKey(receipt, day, split))
+	if receipt.Tried {
+		ctx = idempotency.WithRetry(ctx)
+	}
 	result, err := h.expenseService.CreateFromAnalysis(ctx, receipt.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
 		Image:      receipt.Image,
@@ -407,6 +411,7 @@ func (h *Handler) fileOnCard(telegramUserID int64, receipt *PendingReceipt, spli
 // ones and draws its card with why. Filed under the same day and total already,
 // as when only the answer was lost, the card warns of that too.
 func (h *Handler) keepUnfiled(userID int64, receipt *PendingReceipt, why string) (string, *tele.ReplyMarkup) {
+	receipt.Tried = true
 	h.receipts.Restore(userID, receipt)
 	h.recheckDuplicate(userID, receipt.ID)
 	msg, keyboard, _ := h.renderPending(userID, receipt.ID, nil)

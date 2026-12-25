@@ -3,6 +3,7 @@ package bot
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ type PendingReceipt struct {
 	Image    []byte
 	// ReceiptURL is Image once uploaded, kept from a filing that failed after it.
 	ReceiptURL string
+	// Tried is set once a filing failed, which may still have gone through.
+	Tried bool
 	// Day is the day the receipt is filed under, chosen when it was read.
 	Day time.Time
 	// DayChosen is set once the sender typed the day, so the card stops
@@ -164,14 +167,14 @@ func (p *PendingReceipts) TakeBatch(userID int64) (taken []*PendingReceipt, left
 	return taken, left
 }
 
-// Clear drops every receipt the person has waiting and returns how many there were.
-func (p *PendingReceipts) Clear(userID int64) int {
+// Clear drops every receipt the person has waiting and returns them.
+func (p *PendingReceipts) Clear(userID int64) []*PendingReceipt {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	count := len(p.liveLocked(userID))
+	dropped := slices.Collect(maps.Values(p.liveLocked(userID)))
 	delete(p.byUser, userID)
-	return count
+	return dropped
 }
 
 func (p *PendingReceipts) Count(userID int64) int {

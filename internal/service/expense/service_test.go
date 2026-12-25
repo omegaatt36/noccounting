@@ -286,6 +286,18 @@ func receipt(analysis *domain.ReceiptAnalysis, image []byte, paidBy string, spli
 	return ReceiptRequest{Analysis: analysis, Image: image, PaidByID: paidBy, ShoppedAt: receiptDay, SplitItems: split}
 }
 
+func TestCreateFromAnalysis_AFailureKeepsThePhotoAnEarlierTryUploaded(t *testing.T) {
+	svc := NewService(&spyRepo{membersErr: errors.New("trek down")}, nil, nil)
+	req := receipt(&domain.ReceiptAnalysis{Summary: "居酒屋", Total: 1100, Currency: domain.CurrencyJPY}, []byte("photo"), "8", false)
+	req.ReceiptURL = "77"
+
+	result, err := svc.CreateFromAnalysis(context.Background(), testTrip, req)
+
+	if err == nil || result.ReceiptURL != "77" {
+		t.Errorf("CreateFromAnalysis() = %q, %v, want the photo back with the error", result.ReceiptURL, err)
+	}
+}
+
 func TestCreateFromAnalysis_SplitMode_SpreadsTaxOverTheItems(t *testing.T) {
 	// A Japanese receipt that adds 10% tax after its lines.
 	analysis := &domain.ReceiptAnalysis{

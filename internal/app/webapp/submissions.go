@@ -18,12 +18,16 @@ type submission struct {
 	at     time.Time
 	done   bool
 	result resultData
+	// failed marks a form whose filing seemed to fail, which may be sent again.
+	failed bool
 }
 
 func newSubmissions() *submissions {
 	return &submissions{seen: make(map[string]*submission), now: time.Now}
 }
 
+// begin claims the form for filing. first is false for one that is filed or on
+// its way, given as prev; for one whose earlier filing failed prev.failed is set.
 func (s *submissions) begin(id string) (prev submission, first bool) {
 	if id == "" {
 		return submission{}, true
@@ -37,11 +41,12 @@ func (s *submissions) begin(id string) (prev submission, first bool) {
 			delete(s.seen, key)
 		}
 	}
-	if seen, ok := s.seen[id]; ok {
+	seen, ok := s.seen[id]
+	if ok && !seen.failed {
 		return *seen, false
 	}
 	s.seen[id] = &submission{at: s.now()}
-	return submission{}, true
+	return submission{failed: ok}, true
 }
 
 func (s *submissions) finish(id string, result resultData) {
@@ -55,5 +60,7 @@ func (s *submissions) finish(id string, result resultData) {
 func (s *submissions) abandon(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.seen, id)
+	if seen, ok := s.seen[id]; ok {
+		seen.failed = true
+	}
 }

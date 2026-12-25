@@ -93,19 +93,10 @@ func (r *tripRepo) CreateExpense(ctx context.Context, e *domain.Expense) error {
 	}
 	body.Note = encodeNote(e.Method, "")
 
-	var created struct {
-		Item struct {
-			ID         int64               `json:"id"`
-			TotalPrice float64             `json:"total_price"`
-			Receipts   []budgetItemReceipt `json:"receipts"`
-		} `json:"item"`
-	}
-	key := idempotency.Key(ctx)
-	if err := r.client.doIdempotent(ctx, http.MethodPost, tripPath(r.tripID, budgetPathSuffix), key, body, &created); err != nil {
+	created, err := r.postBudgetItem(ctx, body)
+	if err != nil {
 		return fmt.Errorf("creating the TREK budget item for %q: %w", e.Name, err)
 	}
-
-	r.budgetCache.invalidate()
 
 	if created.Item.ID > 0 {
 		e.ID = strconv.FormatInt(created.Item.ID, 10)
@@ -125,6 +116,54 @@ func (r *tripRepo) CreateExpense(ctx context.Context, e *domain.Expense) error {
 	slog.Debug("created a TREK budget item",
 		"trip_id", r.tripID, "item_id", created.Item.ID, "name", e.Name, "currency", e.Currency)
 	return nil
+}
+
+type createdItem struct {
+	Item struct {
+		ID         int64               `json:"id"`
+		TotalPrice float64             `json:"total_price"`
+		Receipts   []budgetItemReceipt `json:"receipts"`
+	} `json:"item"`
+}
+
+// maxDeletedReplays bounds how often one expense can be filed, lose its answer
+// and be deleted before filing it again gives up.
+const maxDeletedReplays = 5
+
+// postBudgetItem creates the item under the context's idempotency key. TREK
+// answers a key it has seen with the answer it kept, even when that item was
+// deleted since; a retry that gets such an answer goes on to the next key.
+func (r *tripRepo) postBudgetItem(ctx context.Context, body budgetItemRequest) (createdItem, error) {
+	key := idempotency.Key(ctx)
+	for attempt := 1; ; attempt++ {
+		var created createdItem
+		err := r.client.doIdempotent(ctx, http.MethodPost, tripPath(r.tripID, budgetPathSuffix), key, body, &created)
+		// A create whose answer was lost may have gone through too.
+		r.budgetCache.invalidate()
+		if err != nil {
+			return createdItem{}, err
+		}
+		if key == "" || !idempotency.Retried(ctx) || r.listed(ctx, created.Item.ID) {
+			return created, nil
+		}
+		if attempt == maxDeletedReplays {
+			return createdItem{}, fmt.Errorf("TREK answered %d keys in a row with items that are deleted", attempt)
+		}
+		slog.Info("TREK answered a retried create with an item deleted since; creating it anew",
+			"trip_id", r.tripID, "item_id", created.Item.ID)
+		key = fmt.Sprintf("%s.%d", idempotency.Key(ctx), attempt+1)
+	}
+}
+
+// listed reports whether the item is on the trip. When the budget cannot be
+// read it counts as listed: taking it for deleted could file it twice.
+func (r *tripRepo) listed(ctx context.Context, itemID int64) bool {
+	items, err := r.budgetItems(ctx)
+	if err != nil {
+		slog.Warn("could not check whether an item is still on the trip", "trip_id", r.tripID, "item_id", itemID, "error", err)
+		return true
+	}
+	return slices.ContainsFunc(items, func(item budgetItem) bool { return item.ID == itemID })
 }
 
 func unlinkedReceipts(stored []budgetItemReceipt, wanted []int64) []int64 {
@@ -498,11 +537,11 @@ func (r *tripRepo) putBudgetItem(ctx context.Context, itemID int64, e *domain.Ex
 			TotalPrice float64 `json:"total_price"`
 		} `json:"item"`
 	}
-	if err := r.client.do(ctx, http.MethodPut, r.budgetItemPath(itemID), body, &updated); err != nil {
+	err := r.client.do(ctx, http.MethodPut, r.budgetItemPath(itemID), body, &updated)
+	r.budgetCache.invalidate()
+	if err != nil {
 		return fmt.Errorf("updating the TREK budget item %d for %q: %w", itemID, e.Name, err)
 	}
-
-	r.budgetCache.invalidate()
 
 	if math.Abs(updated.Item.TotalPrice-total) > storedAmountTolerance {
 		slog.Warn("TREK answered an edit with an amount other than the one expected; the expense no longer has the total it should",
@@ -564,14 +603,19 @@ func (r *tripRepo) DeleteExpense(ctx context.Context, id string) error {
 	var removed struct {
 		Success bool `json:"success"`
 	}
-	if err := r.client.do(ctx, http.MethodDelete, r.budgetItemPath(itemID), nil, &removed); err != nil {
+	err = r.client.do(ctx, http.MethodDelete, r.budgetItemPath(itemID), nil, &removed)
+	r.budgetCache.invalidate()
+	// TREK also answers 404 for a trip the account is no longer on, whose budget
+	// cannot be read either.
+	if apiErr := new(APIError); errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && !r.listed(ctx, itemID) {
+		return fmt.Errorf("deleting the TREK budget item %d: %w", itemID, errors.Join(domain.ErrExpenseNotFound, err))
+	}
+	if err != nil {
 		return fmt.Errorf("deleting the TREK budget item %d: %w", itemID, err)
 	}
 	if !removed.Success {
 		return fmt.Errorf("TREK answered the delete of its budget item %d without saying it removed it", itemID)
 	}
-
-	r.budgetCache.invalidate()
 
 	slog.Info("deleted a TREK budget item, permanently", "trip_id", r.tripID, "item_id", itemID)
 	return nil

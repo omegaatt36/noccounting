@@ -28,3 +28,14 @@ func TestKey(t *testing.T) {
 		}
 	})
 }
+
+func TestRetried(t *testing.T) {
+	ctx := idempotency.WithKey(context.Background(), "form-1")
+	if idempotency.Retried(ctx) {
+		t.Error("Retried() = true for a first try")
+	}
+	retry := idempotency.WithRetry(ctx)
+	if !idempotency.Retried(retry) || idempotency.Key(retry) != "form-1" {
+		t.Errorf("Retried() = %v under key %q, want true under the same key", idempotency.Retried(retry), idempotency.Key(retry))
+	}
+}
