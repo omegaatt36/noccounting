@@ -20,6 +20,40 @@ permissions:
   contents: read
 
 jobs:
+  # The Go tests stand in for TREK themselves, so they pass even when TREK does
+  # something else. This runs what they take for granted against TREK itself.
+  trek:
+    runs-on: ubuntu-latest
+    env:
+      TREK_TEST_URL: http://localhost:3000
+      # A throwaway TREK that lives as long as the job; nothing else can reach it.
+      TREK_TEST_EMAIL: admin@example.com
+      TREK_TEST_PASSWORD: Throwaway-7431!
+    services:
+      trek:
+        # The version noccounting is used with; raise it before upgrading TREK.
+        image: mauriceboe/trek:5.3.0
+        env:
+          ADMIN_EMAIL: admin@example.com
+          ADMIN_PASSWORD: Throwaway-7431!
+          TREK_PLACES_ENABLED: "false"
+          TREK_SERVICES: "off"
+        ports:
+          - 3000:3000
+        options: >-
+          --health-cmd "wget -qO- http://localhost:3000/api/health"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./internal/repository/trek -run TestTREK -count=1 -v
+
   test:
     runs-on: ubuntu-latest
     steps:
