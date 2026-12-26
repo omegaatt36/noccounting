@@ -92,4 +92,4 @@ Deleting an expense leaves its receipt photo in TREK's files. Only 撤銷 on a c
 | Photos waiting in the Mini App | 8 for everyone, for 30 minutes |
 | Amounts | Whole TWD and JPY |
 
-Waiting receipts, the trip picked with `/trip` and the timezone set with `/tz` are kept in memory, so a restart clears them.
+A restart forgets the trip picked with `/trip`, the timezone set with `/tz` and a scan open in the Mini App. Receipts waiting in the chat, and 編輯 and 撤銷 on filed ones, outlast it only with `STATE_DIR` set; see [Restarts](restarts.md).
