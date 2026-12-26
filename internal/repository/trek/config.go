@@ -15,6 +15,8 @@ const (
 	EnvPassword = "TREK_PASSWORD"
 )
 
+const clusterServiceSuffix = ".svc.cluster.local"
+
 type Config struct {
 	BaseURL  string
 	Email    string
@@ -57,8 +59,8 @@ func validateURL(raw string) error {
 	switch u.Scheme {
 	case "https":
 	case "http":
-		if !isLoopbackHost(u.Hostname()) {
-			return fmt.Errorf("%s would carry the service-account password and the session token in plain text; only a localhost instance may be reached over http", raw)
+		if !isLoopbackHost(u.Hostname()) && !isClusterService(u.Hostname()) {
+			return fmt.Errorf("%s would carry the service-account password and the session token in plain text; only localhost and a Kubernetes service (*%s) may be reached over http", raw, clusterServiceSuffix)
 		}
 	default:
 		return fmt.Errorf("%s has no usable scheme; TREK_URL must be an https:// instance address", raw)
@@ -81,4 +83,12 @@ func isLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// isClusterService accepts only the full name of a Kubernetes service. An ingress
+// in front of TREK terminates TLS and passes the same password on to that service in
+// plain text, so asking the service directly exposes nothing more. A short name
+// such as "trek" may resolve to a machine outside the cluster.
+func isClusterService(host string) bool {
+	return strings.HasSuffix(host, clusterServiceSuffix)
 }

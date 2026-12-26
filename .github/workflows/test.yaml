@@ -38,6 +38,8 @@ jobs:
           ADMIN_PASSWORD: Throwaway-7431!
           TREK_PLACES_ENABLED: "false"
           TREK_SERVICES: "off"
+          # As behind an ingress, where noccounting asks the service directly.
+          FORCE_HTTPS: "true"
         ports:
           - 3000:3000
         options: >-

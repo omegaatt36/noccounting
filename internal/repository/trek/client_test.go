@@ -183,7 +183,7 @@ func TestConfigFromEnv(t *testing.T) {
 		}
 	})
 
-	t.Run("requires https beyond localhost", func(t *testing.T) {
+	t.Run("requires https beyond localhost and the cluster", func(t *testing.T) {
 		afterTrim := t
 		_ = afterTrim
 		tests := []struct {
@@ -198,6 +198,8 @@ func TestConfigFromEnv(t *testing.T) {
 			{name: "a URL carrying its own query", url: "https://trek.example.com?x=1", wantErr: "query or fragment"},
 			{name: "a URL carrying its own fragment", url: "https://trek.example.com#api", wantErr: "query or fragment"},
 			{name: "http against a non-loopback local name", url: "http://trek.lan:3001", wantErr: "plain text"},
+			{name: "http against a short name, which may leave the cluster", url: "http://trek:3001", wantErr: "plain text"},
+			{name: "http against a public host that starts like a service", url: "http://trek.default.svc.cluster.local.example.com", wantErr: "plain text"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -219,7 +221,7 @@ func TestConfigFromEnv(t *testing.T) {
 		}
 	})
 
-	t.Run("accepts https anywhere and http on this machine", func(t *testing.T) {
+	t.Run("accepts https anywhere and http on this machine or in the cluster", func(t *testing.T) {
 		tests := []struct {
 			name string
 			url  string
@@ -228,6 +230,7 @@ func TestConfigFromEnv(t *testing.T) {
 			{name: "localhost by name", url: "http://localhost:3001"},
 			{name: "localhost by the whole literal", url: "http://127.0.0.1:3001"},
 			{name: "localhost by the ipv6 literal", url: "http://[::1]:3001"},
+			{name: "a Kubernetes service", url: "http://trek.default.svc.cluster.local:3001"},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -245,6 +248,26 @@ func TestConfigFromEnv(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestClient_ReachesATREKThatForcesHTTPSOverHTTP(t *testing.T) {
+	stub := newStubTrek(t)
+	forceHTTPS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Forwarded-Proto") != "https" {
+			http.Redirect(w, r, "https://trek.example.com"+r.URL.Path, http.StatusMovedPermanently)
+			return
+		}
+		stub.handle(w, r)
+	}))
+	t.Cleanup(forceHTTPS.Close)
+	client := trek.NewClientWithBaseURL(testConfig(), forceHTTPS.URL)
+
+	if err := client.Start(t.Context()); err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+	if trips, err := client.ListTrips(t.Context()); err != nil || len(trips) != 1 {
+		t.Errorf("ListTrips() = %v, %v, want the one trip", trips, err)
+	}
 }
 
 func TestClient_Start_HoldsTheSessionToken(t *testing.T) {
