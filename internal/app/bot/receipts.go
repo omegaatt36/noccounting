@@ -18,6 +18,10 @@ const (
 	pendingReceiptTTL = 24 * time.Hour
 	// maxPendingReceipts is one Telegram album, the most photos a person sends at once.
 	maxPendingReceipts = 10
+	// maxPendingImageBytes bounds the photos everyone's waiting receipts hold in
+	// memory. Photos sent as such are a few hundred KB each; only files, of up to
+	// 20 MB, get near it.
+	maxPendingImageBytes = 100 << 20
 )
 
 // PendingReceipt is a read receipt waiting for its sender to choose how to file it.
@@ -72,13 +76,18 @@ func NewPendingReceipts() *PendingReceipts {
 }
 
 // Add files the receipt under a new id and returns it, or reports false when
-// the person already has maxPendingReceipts waiting.
+// the person already has maxPendingReceipts waiting, or when its photo does not
+// fit in maxPendingImageBytes.
 func (p *PendingReceipts) Add(userID int64, receipt *PendingReceipt) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	held := p.imageBytesLocked()
 	pending := p.liveLocked(userID)
 	if len(pending) >= maxPendingReceipts {
+		return "", false
+	}
+	if len(receipt.Image) > 0 && held+len(receipt.Image) > maxPendingImageBytes {
 		return "", false
 	}
 	if pending == nil {
@@ -195,6 +204,18 @@ func (p *PendingReceipts) Similar(userID int64, exceptID string, day time.Time, 
 		}
 	}
 	return false
+}
+
+// imageBytesLocked is what everyone's waiting photos take. Going through
+// everyone drops the expired ones too, also of a person who never comes back.
+func (p *PendingReceipts) imageBytesLocked() int {
+	var held int
+	for userID := range p.byUser {
+		for _, receipt := range p.liveLocked(userID) {
+			held += len(receipt.Image)
+		}
+	}
+	return held
 }
 
 // liveLocked drops the person's expired receipts and returns the rest.

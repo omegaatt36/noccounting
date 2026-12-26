@@ -83,6 +83,7 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 		slog.Error("Failed to download photo", "error", err)
 		return show(c, status, "❌ 無法下載照片")
 	}
+	defer reader.Close()
 
 	imageData, err := io.ReadAll(reader)
 	if err != nil {
@@ -112,10 +113,11 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 	}
 	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *analysis)
 	// The count above is checked before the photo is read; photos of one album
-	// pass it together, so the store has the last word.
+	// pass it together, and large files can fill the store sooner, so the store
+	// has the last word.
 	id, ok := h.receipts.Add(c.Sender().ID, receipt)
 	if !ok {
-		return show(c, status, fmt.Sprintf("⚠️ 已有 %d 張收據待確認，這張沒有記下，請先處理後再傳", maxPendingReceipts))
+		return show(c, status, "⚠️ 待確認的收據太多，這張沒有記下，請先記好或取消幾張再傳")
 	}
 	return h.showReceiptCard(c, status, id)
 }

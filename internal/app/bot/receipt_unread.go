@@ -37,7 +37,7 @@ func (h *Handler) keepUnread(c tele.Context, status *tele.Message, current domai
 		Unread: why,
 	})
 	if !ok {
-		return show(c, status, fmt.Sprintf("❌ 無法辨識這張收據，而且已有 %d 張待確認，所以沒有留下，請先處理後再傳", maxPendingReceipts))
+		return show(c, status, "❌ 無法辨識這張收據，而且待確認的收據太多，所以沒有留下，請先記好或取消幾張再傳")
 	}
 	return h.showReceiptCard(c, status, id)
 }
