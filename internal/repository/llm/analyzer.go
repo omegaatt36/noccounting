@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -95,14 +96,17 @@ func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.Recei
 	resized, err := imageutil.ResizeAndCompress(imageData, receiptShortEdge, receiptLongEdge, 85)
 	contentType := "image/jpeg"
 	if err != nil {
-		// A format Go cannot decode, such as an iPhone's HEIC sent as a file,
-		// goes as it is, labelled as what it is: a vision model that reads it
-		// (Gemini reads HEIC) would be misled by a JPEG label.
+		// A format Go cannot decode, such as an iPhone's HEIC sent as a file, or a
+		// photo too large to decode here goes as it is, labelled as what it is: a
+		// vision model that reads it (Gemini reads HEIC) would be misled by a JPEG label.
 		contentType = imageutil.ContentType(imageData)
 		slog.WarnContext(ctx, "Failed to resize image, using original", "error", err, "content_type", contentType)
 		resized = imageData
 	}
-	b64Image := base64.StdEncoding.EncodeToString(resized)
+	body, err := a.requestBody(contentType, resized)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build the request: %w", err)
+	}
 	slog.DebugContext(ctx, "Prepared image for LLM", "original_bytes", len(imageData), "resized_bytes", len(resized))
 
 	const maxRetries = 2
@@ -119,7 +123,7 @@ func (a *Analyzer) Analyze(ctx context.Context, imageData []byte) (*domain.Recei
 			}
 		}
 
-		analysis, err := a.doAnalyze(ctx, contentType, b64Image)
+		analysis, err := a.doAnalyze(ctx, body)
 		if err == nil {
 			return analysis, nil
 		}
@@ -142,9 +146,14 @@ func (e permanentError) Unwrap() error { return e.err }
 
 var jsonBlockRE = regexp.MustCompile(`(?s)\{.*\}`)
 
-func (a *Analyzer) doAnalyze(ctx context.Context, contentType, b64Image string) (*domain.ReceiptAnalysis, error) {
-	reqID := uuid.New().String()
-	reqBody := chatRequest{
+// imagePlaceholder stands for the image while the request around it is encoded.
+const imagePlaceholder = "BASE64-IMAGE"
+
+// requestBody writes the image straight into a body of the right size. Left to
+// json.Marshal, a 20 MB file sent as it is would be copied into a data URL,
+// again into the encoder's growing buffer and once more out of it.
+func (a *Analyzer) requestBody(contentType string, image []byte) ([]byte, error) {
+	encoded, err := json.Marshal(chatRequest{
 		Model: a.model,
 		Messages: []message{
 			{Role: "system", Content: []contentPart{{Type: "text", Text: systemPrompt}}},
@@ -152,12 +161,7 @@ func (a *Analyzer) doAnalyze(ctx context.Context, contentType, b64Image string) 
 				Role: "user",
 				Content: []contentPart{
 					{Type: "text", Text: receiptPrompt},
-					{
-						Type: "image_url",
-						ImageURL: &imageURL{
-							URL: "data:" + contentType + ";base64," + b64Image,
-						},
-					},
+					{Type: "image_url", ImageURL: &imageURL{URL: "data:" + contentType + ";base64," + imagePlaceholder}},
 				},
 			},
 		},
@@ -165,14 +169,21 @@ func (a *Analyzer) doAnalyze(ctx context.Context, contentType, b64Image string) 
 		MaxTokens:       16384,
 		Temperature:     new(0.0),
 		ReasoningEffort: a.reasoningEffort,
-	}
-
-	jsonBody, err := json.Marshal(reqBody)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal request: %w", err)
+		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(jsonBody))
+	before, after, _ := bytes.Cut(encoded, []byte(imagePlaceholder))
+	body := slices.Grow(bytes.Clone(before), base64.StdEncoding.EncodedLen(len(image))+len(after))
+	body = base64.StdEncoding.AppendEncode(body, image)
+	return append(body, after...), nil
+}
+
+func (a *Analyzer) doAnalyze(ctx context.Context, body []byte) (*domain.ReceiptAnalysis, error) {
+	reqID := uuid.New().String()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
