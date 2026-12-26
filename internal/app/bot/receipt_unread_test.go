@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -89,5 +90,26 @@ func TestUnreadReceipt_CancelledWhileReadAgainStaysCancelled(t *testing.T) {
 	receiptTap(t, h, api, receiptData("reread", id))
 	if h.receipts.Count(testTelegramUserID) != 0 {
 		t.Error("a cancelled receipt came back")
+	}
+}
+
+type spyBody struct {
+	io.Reader
+	closed bool
+}
+
+func (s *spyBody) Close() error {
+	s.closed = true
+	return nil
+}
+
+func TestHandlePhoto_ClosesTheDownload(t *testing.T) {
+	body := &spyBody{Reader: strings.NewReader("image")}
+	h := newTestHandler(&spyAccountingRepo{}, &stubReceiptAnalyzer{result: newTestAnalysis()})
+	if err := h.handlePhoto(newPhotoContext(&spyBotAPI{fileReader: body})); err != nil {
+		t.Fatal(err)
+	}
+	if !body.closed {
+		t.Error("the photo's download was left open")
 	}
 }

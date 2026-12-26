@@ -72,6 +72,44 @@ func TestPendingReceipts_RefusesPastTheLimit(t *testing.T) {
 	}
 }
 
+func TestPendingReceipts_RefusesPhotosPastTheMemoryLimit(t *testing.T) {
+	store := NewPendingReceipts()
+	withImage := func(size int) *PendingReceipt {
+		receipt := pendingFor("x")
+		receipt.Image = make([]byte, size)
+		return receipt
+	}
+	first, ok := store.Add(7, withImage(maxPendingImageBytes))
+	if !ok {
+		t.Fatal("refused a photo that just fits")
+	}
+
+	if _, ok := store.Add(8, withImage(1)); ok {
+		t.Error("kept a photo past the limit, which everyone shares")
+	}
+	if _, ok := store.Add(8, pendingFor("typed")); !ok {
+		t.Error("refused a typed expense, which holds no photo")
+	}
+	store.Take(7, first)
+	if _, ok := store.Add(8, withImage(1)); !ok {
+		t.Error("refused a photo after the large one was filed")
+	}
+}
+
+func TestPendingReceipts_LetsGoOfAPersonWhoNeverComesBack(t *testing.T) {
+	store := NewPendingReceipts()
+	clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	store.now = func() time.Time { return clock }
+	store.Add(7, pendingFor("lunch"))
+
+	clock = clock.Add(pendingReceiptTTL + time.Minute)
+	store.Add(8, pendingFor("dinner"))
+
+	if _, held := store.byUser[7]; held {
+		t.Error("the expired receipt is still held after someone else sent one")
+	}
+}
+
 func TestPendingReceipts_ForgetsExpiredReceipts(t *testing.T) {
 	store := NewPendingReceipts()
 	clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
