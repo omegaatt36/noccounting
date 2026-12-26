@@ -275,6 +275,22 @@ func (c *Client) call(ctx context.Context, method, path string, send func(token 
 	}
 }
 
+func (c *Client) newRequest(ctx context.Context, method, path string, body io.Reader, token string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return nil, fmt.Errorf("trek request: %w", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if req.URL.Scheme == "http" {
+		// With FORCE_HTTPS, TREK redirects a request without this header to its public
+		// address, and following that turns a POST into a GET.
+		req.Header.Set("X-Forwarded-Proto", "https")
+	}
+	return req, nil
+}
+
 func (c *Client) raw(ctx context.Context, method, path string, in any, token, idempotencyKey string) ([]byte, int, error) {
 	var reqBody io.Reader
 	if in != nil {
@@ -285,12 +301,9 @@ func (c *Client) raw(ctx context.Context, method, path string, in any, token, id
 		reqBody = bytes.NewReader(payload)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reqBody)
+	req, err := c.newRequest(ctx, method, path, reqBody, token)
 	if err != nil {
-		return nil, 0, fmt.Errorf("trek request: %w", err)
-	}
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+		return nil, 0, err
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -355,14 +368,11 @@ func (c *Client) sendMultipart(ctx context.Context, path, fieldName, filename st
 	totalLength := int64(len(prefixBytes)) + size + int64(len(suffixBytes))
 	body := io.MultiReader(bytes.NewReader(prefixBytes), content, bytes.NewReader(suffixBytes))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, body)
+	req, err := c.newRequest(ctx, http.MethodPost, path, body, token)
 	if err != nil {
-		return nil, 0, fmt.Errorf("trek request: %w", err)
+		return nil, 0, err
 	}
 	req.ContentLength = totalLength
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
 	req.Header.Set("Content-Type", contentTypeHeader)
 
 	resp, err := c.httpClient.Do(req)
