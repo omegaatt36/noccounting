@@ -12,6 +12,7 @@ import (
 	"github.com/omegaatt36/noccounting/internal/app/webapp"
 	"github.com/omegaatt36/noccounting/internal/repository/exchangerate"
 	"github.com/omegaatt36/noccounting/internal/repository/llm"
+	"github.com/omegaatt36/noccounting/internal/repository/statedir"
 	"github.com/omegaatt36/noccounting/internal/repository/trek"
 	userrepo "github.com/omegaatt36/noccounting/internal/repository/user"
 	"github.com/omegaatt36/noccounting/internal/service/expense"
@@ -49,6 +50,21 @@ func newUserRepo(mapping string) (repo *userrepo.Repo, err error) {
 	}()
 
 	return userrepo.NewRepo(mapping), nil
+}
+
+// openState is nil without a directory, and also when it cannot be used: the bot
+// is worth more running without its memory than not running.
+func openState(ctx context.Context, path string) bot.StateFiles {
+	if path == "" {
+		slog.InfoContext(ctx, "STATE_DIR is not set; a restart forgets the receipts that are not filed yet")
+		return nil
+	}
+	dir, err := statedir.Open(path)
+	if err != nil {
+		slog.ErrorContext(ctx, "cannot use STATE_DIR; a restart forgets the receipts that are not filed yet", "error", err)
+		return nil
+	}
+	return dir
 }
 
 // reachTREK logs in and logs the trips there are. It fails only for an account
@@ -103,6 +119,7 @@ func main() {
 		WebhookListen:      env("WEBHOOK_LISTEN", ""),
 		WebhookSecretToken: env("WEBHOOK_SECRET_TOKEN", ""),
 	}
+	stateDir := env("STATE_DIR", "")
 	logLevel := env("LOG_LEVEL", "info")
 	llmAPIKey := env("LLM_API_KEY", "")
 	llmBaseURL := env("LLM_BASE_URL", "")
@@ -153,6 +170,7 @@ func main() {
 			return fmt.Errorf("failed to start server: %w", err)
 		}
 
+		botConfig.State = openState(ctx, stateDir)
 		telegramBot, err := bot.New(botConfig, userService, expenseService, tripService)
 		if err != nil {
 			return fmt.Errorf("failed to create bot: %w", err)
