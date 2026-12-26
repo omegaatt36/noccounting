@@ -117,6 +117,7 @@ Environment variables only.
 | `WEBHOOK_PUBLIC_URL` | empty | The `https` address Telegram posts to; give it a random path |
 | `WEBHOOK_SECRET_TOKEN` | empty | `A-Za-z0-9_-`, checked on every request |
 | `WEBHOOK_LISTEN` | `:8081` | Where the webhook server listens |
+| `STATE_DIR` | empty | A directory that keeps the receipts waiting in the chat over a restart. Without it a restart forgets them. See [docs/restarts.md](docs/restarts.md) |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
 | `DEV_MODE` | `false` | `true` skips the Mini App's Telegram sign-in and listens on 127.0.0.1 only |
 
