@@ -87,7 +87,7 @@ The bot logs in as its own TREK account and sees only the trips it is added to. 
 | Route | Meaning |
 |---|---|
 | `/health` | The process is up. Use it for liveness. |
-| `/ready` | TREK answers. A TREK outage turns it to 503 without making a liveness probe restart the process. |
+| `/ready` | TREK answers. A TREK outage turns it to 503 without making a liveness probe restart the process, also when TREK is down as noccounting starts. |
 
 The image's `HEALTHCHECK` runs `noccounting healthcheck`, which asks `/ready` on `PORT`; the image is distroless, so there is no `curl` to do it.
 

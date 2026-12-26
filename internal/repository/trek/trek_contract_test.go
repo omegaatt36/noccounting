@@ -33,8 +33,9 @@ func TestTREK(t *testing.T) {
 
 	// TREK takes ten logins in a quarter of an hour, so every test shares these two.
 	service := NewClient(Config{BaseURL: url, Email: os.Getenv("TREK_TEST_EMAIL"), Password: os.Getenv("TREK_TEST_PASSWORD")})
-	if err := service.Start(ctx); err != nil {
-		t.Fatalf("signing in: %v", err)
+	// Not started, as when TREK did not answer while noccounting was starting.
+	if _, err := service.ListTrips(ctx); err != nil {
+		t.Fatalf("the first request did not sign in: %v", err)
 	}
 	const password = "Throwaway-9152!"
 	ann := addTREKUser(ctx, t, service, "ann", password)

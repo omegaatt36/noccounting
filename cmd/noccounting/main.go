@@ -51,6 +51,32 @@ func newUserRepo(mapping string) (repo *userrepo.Repo, err error) {
 	return userrepo.NewRepo(mapping), nil
 }
 
+// reachTREK logs in and logs the trips there are. It fails only for an account
+// TREK refuses: a TREK that does not answer yet leaves the process running, with
+// /ready at 503 until it does, rather than restarting it over and over.
+func reachTREK(ctx context.Context, client *trek.Client) error {
+	if err := client.Start(ctx); err != nil {
+		if trek.Refused(err) {
+			return fmt.Errorf("starting the TREK client: %w", err)
+		}
+		slog.WarnContext(ctx, "TREK does not answer yet; starting without it", "error", err)
+		return nil
+	}
+
+	trips, err := client.ListTrips(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not list the TREK trips; starting without them", "error", err)
+		return nil
+	}
+	if len(trips) == 0 {
+		slog.WarnContext(ctx, "the TREK service account is on no trip noccounting can use; add it to a trip in TREK and the bot will offer it")
+	}
+	for _, available := range trips {
+		slog.InfoContext(ctx, "the TREK service account is on a trip", "trip_id", available.ID, "title", available.Title, "currency", available.Currency)
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		if err := healthcheck(context.Background(), "http://127.0.0.1:"+env("PORT", "8080")+"/ready"); err != nil {
@@ -103,19 +129,8 @@ func main() {
 		userService := user.NewService(userRepo)
 
 		trekClient := trek.NewClient(trekConfig)
-		if err := trekClient.Start(ctx); err != nil {
-			return fmt.Errorf("starting the TREK client: %w", err)
-		}
-
-		trips, err := trekClient.ListTrips(ctx)
-		if err != nil {
-			return fmt.Errorf("listing the TREK trips: %w", err)
-		}
-		if len(trips) == 0 {
-			slog.WarnContext(ctx, "the TREK service account is on no trip noccounting can use; add it to a trip in TREK and the bot will offer it")
-		}
-		for _, available := range trips {
-			slog.InfoContext(ctx, "the TREK service account is on a trip", "trip_id", available.ID, "title", available.Title, "currency", available.Currency)
+		if err := reachTREK(ctx, trekClient); err != nil {
+			return err
 		}
 
 		rateFetcher := exchangerate.NewFinMindClient()

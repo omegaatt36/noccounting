@@ -96,8 +96,19 @@ func NewClientWithBaseURL(cfg Config, baseURL string) *Client {
 	}
 }
 
+// Start logs in. After an error that is not Refused the client can be used as it
+// is: TREK answers a request without a session 401, on which the client logs in.
 func (c *Client) Start(ctx context.Context) error {
 	return c.login(ctx)
+}
+
+// Refused reports that TREK turned the account itself down, which trying again
+// does not change. Another error may come from the way to TREK: a proxy that is
+// still starting answers 403, 404 or 502 for it.
+func Refused(err error) bool {
+	var apiErr *APIError
+	return errors.Is(err, ErrSecondFactorRequired) ||
+		errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusBadRequest)
 }
 
 func (c *Client) setSession(token string, userID int64) {
