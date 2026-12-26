@@ -1,103 +1,152 @@
 # Noccounting
 
-A travel expense tracker for Telegram, backed by your own self-hosted [TREK](https://github.com/mauriceboe/TREK) instance.
+A travel expense tracker for Telegram, backed by your own self-hosted [TREK](https://github.com/liketrek/TREK) instance.
 
-Log expenses from a Mini App, scan receipts with an LLM (filed whole, one expense per line with the tax spread over them, or, in the Mini App, one expense split line by line between people: A's lotion, B's eye drops, the bag shared), and see who owes whom. Every expense lives in a TREK trip, so there is no second database.
+It is a bot and a Mini App. Send a photo of a receipt, or a line such as `拉麵 1200`, and it is filed as an expense on a TREK trip. TREK holds every expense, so there is no second database.
 
-## Install
+## Why not TREK alone
 
-Requires Go 1.27+, [`templ`](https://templ.guide), [`tsgo`](https://github.com/microsoft/typescript-go), the [Tailwind CSS v4 standalone CLI](https://tailwindcss.com/blog/standalone-cli) and [`task`](https://taskfile.dev).
+TREK has bookkeeping pages of its own, called Costs, and they do more than noccounting in most ways. Noccounting is for the part that is slow there: getting a day's receipts in from a phone.
 
-```sh
-git clone https://github.com/omegaatt36/noccounting
-cd noccounting
-task build
-```
+- Several receipt photos can be sent at once, each read by an LLM and filed from its own card in the chat.
+- A receipt can be filed as one expense per line, or split line by line between people, with its tax or discount spread over the lines.
+- Whoever sends the receipts does not have to sign in to TREK, only be on the trip there.
 
-Or with Docker (amd64 / arm64):
+What is left out here is done in TREK, on the same expenses. [The table below](#bot-mini-app-and-trek-compared) shows which does what.
 
-```sh
-docker run -d -p 8080:8080 \
-  -e TELEGRAM_BOT_TOKEN -e TREK_URL -e TREK_EMAIL -e TREK_PASSWORD -e USER_MAPPING \
-  omegaatt36/noccounting
-```
+## Quick start
 
-## Quick Start
+You need a TREK instance (CI tests against 5.3.0), a bot token from [@BotFather](https://t.me/BotFather), and a TREK account for the bot alone: no two-factor sign-in, and not a person's own.
 
-Copy `.env.example` to `.env`, fill it in, then:
+1. Copy [`.env.example`](.env.example) to `.env` and fill it in. `USER_MAPPING` says who may use the bot; without it nobody can.
+2. Run the image (amd64 or arm64):
 
-```sh
-task run
-```
+   ```sh
+   docker run -d -p 8080:8080 --env-file .env omegaatt36/noccounting
+   ```
 
-- Add the bot's TREK service account to a trip, then send `/trip` to pick it. A receipt sent under the wrong trip can be moved with 換旅行 on its card, which names the trip whose days fit; in the Mini App, switching the trip keeps what is in the form.
-- Open the Mini App to log expenses, or send a receipt photo to the bot. Its tabs are 記帳 (log), 明細 (search, filter, edit or delete, and see or add a receipt photo), 統計 (spending by category, method, day and payer) and 結算 (who owes whom, with 記下已轉帳 to record a suggested transfer as paid in TREK).
-- On Android, Telegram's file picker offers only the gallery, so the Mini App has its own 拍照 buttons that run the camera in the page (Telegram asks to use the camera the first time).
-- A receipt that could not be read keeps its photo: read it again, or fill in the name and the total by hand and the photo goes with them.
-- A scanned receipt in the Mini App shows a row for each line and a column for each person: press a person to give them the line, press again to share it, or give them every line from the top of their column. With more than four people each line has a menu instead. It is filed as one expense paid by the payer, with tax or a discount on the whole receipt spread over the lines, and TREK shows it as a 收據 split with each person's amount worked out as TREK does. Such an expense's name, category, payment method and day can be edited here, and its amounts only in TREK; when one person has every line, all of it can be edited here. A receipt left shared by everyone is an ordinary expense, whose lines in TREK also carry the tax or discount so that they add up to what was paid, and 拆成 n 筆分開記 files one expense per line.
-- Send `/summary` to see who owes whom in the chat.
-- When the Mini App misreads a scanned line, press its name to correct or remove it; ＋ 加品項 adds one that was missed.
-- A receipt scanned in the Mini App is checked as the bot does: a note says when its day does not fit the trip, or when the day already has an expense of the same total.
+3. In TREK, add the bot's account to a trip in TWD or JPY, with the people in `USER_MAPPING`. Remove the account when the trip ends: the bot sees only the trips it is on.
+4. Send the bot `/trip` to pick the trip, then a receipt or `拉麵 1200`.
 
-## Commands
+Reading receipts also needs `LLM_API_KEY` and `LLM_BASE_URL`. The Mini App needs `WEBAPP_URL`, an `https` address that reaches port 8080; `/start` then has a button that opens it.
 
-| Command | Action |
+## Using it
+
+### Bot
+
+| Send | To |
 |---|---|
+| a photo or image file | Scan a receipt |
+| `拉麵 1200`, `計程車 ¥2,300` | File an expense, in a private chat |
 | `/trip` | Switch trip |
-| `/today` | Today by category |
-| `/summary` | Balances and transfers |
-| `/rate` | Exchange rates |
-| `/edit` | Edit recent expenses; a line such as `拉麵 1200` typed meanwhile still gets its own card, and one typed as the new name is asked about |
-| `/tz` | Set timezone; without one, a JPY trip uses Asia/Tokyo and any other Asia/Taipei |
-| *text* | `拉麵 1200` or `計程車 ¥2,300` in a private chat gets the same card as a receipt |
-| *photo* | Scan a receipt, sent as a photo or as an image file (JPEG, PNG, WebP or an iPhone's HEIC, up to 20 MB); photos sent together (up to 10, read three at a time) each get their own confirmation, which waits up to a day, stays to press again when filing fails, and turns into what was filed with 編輯 and 撤銷 buttons for an hour (撤銷 deletes the expenses and moves the photo to TREK's trash); a card warns when the day already has an expense, or a split receipt, of the same total; with two or more waiting, 全部整筆記 files every one whole except those with no total or a warning |
+| `/today` | See today's spending by category |
+| `/edit` | Edit or delete one of the last five expenses |
+| `/summary` | See balances and suggested transfers |
+| `/rate` | See the exchange rates |
+| `/tz` | Set the timezone |
+| `/cancel` | Stop typing a value, or drop the receipts that wait |
+| `/start`, `/help` | Open the Mini App, list the commands |
 
-Currencies are TWD and JPY, with rates from [FinMind](https://finmindtrade.com/). Categories and payment methods follow TREK's own sets.
+Both a receipt and a typed line get a card to check first. Nothing is filed until you press 整筆記 (file it whole) or another filing button.
+
+### Mini App
+
+| Tab | For |
+|---|---|
+| 記帳 | Log an expense, or scan a receipt and give its lines to people |
+| 明細 | Search and filter expenses, edit or delete one, see or add its receipt photo |
+| 統計 | Spending by category, payment method, day and payer, and a CSV export |
+| 結算 | Who owes whom, and 記下已轉帳 to record a transfer as paid |
+
+[docs/usage.md](docs/usage.md) has the details: what a card can do, how a receipt is split, which day it is filed under, and what can be edited where.
+
+## Bot, Mini App and TREK compared
+
+TREK here is version 5.3.0, from its own documentation and source.
+
+| | Bot | Mini App | TREK |
+|---|---|---|---|
+| **Adding** | | | |
+| Type an expense | Name and amount | Yes | Yes |
+| Scan receipts | Up to 10 waiting | One at a time | One at a time, with its AI Parsing addon |
+| Category and payment method read from the receipt | Yes | Yes | No |
+| Correct a misread line | No, only the total | Yes | Yes |
+| One expense per receipt line | Yes | Yes | No |
+| Warn of a receipt filed before, or a day outside the trip | Yes | Yes | No |
+| **Who pays and who shares** | | | |
+| Paid by | The sender | Anyone in `USER_MAPPING` | Anyone on the trip, or several people |
+| Split between | Everyone, equally | Chosen people, equally | Chosen people, equally or by amount, percent or shares |
+| Split a receipt by line | No | Each line to one person or to all who share | Each line to any people |
+| Tax or discount spread over the lines | Tax only | Yes | No, the total is the sum of the lines |
+| Currencies | TWD, JPY | TWD, JPY | 165 |
+| Exchange rate | Automatic | Automatic, or typed | Automatic |
+| Refunds, notes | No | No | Yes |
+| **Afterwards** | | | |
+| Edit | Name, amount, category, payment method | Also day, payer, people, currency and rate | Everything |
+| Edit the amounts of an expense split by person | No | No | Yes |
+| Delete | Yes | Yes | Yes |
+| Undo a receipt and its photo together | For an hour | No | No |
+| Payment method (cash, card, IC card, e-payment) | Yes | Yes | No field, shows in the note |
+| Receipt photos | Attached by the scan | See the first, add more | See, add and remove, PDFs too |
+| **Looking back** | | | |
+| Totals | Today, by category | By category, payment method, day and payer | By category, day and payer |
+| Search and filter | No | Yes | Yes |
+| CSV export | No | Yes | Yes |
+| Balances and suggested transfers | Yes | Yes | Yes |
+| Record a transfer as paid | No | A suggested one | Any amount |
+| Works offline | No | No | Yes, except receipt photos |
+
+Two gaps are on purpose. An expense whose people each owe an amount of their own has those amounts changed only in TREK, because noccounting cannot work them out again. And only TWD and JPY are supported: a trip in another currency is not offered at all.
 
 ## Configuration
 
-Environment variables only:
+Environment variables only.
 
-```sh
-TELEGRAM_BOT_TOKEN=...
-TREK_URL=https://trek.example.com   # https, no trailing slash; http only for localhost or *.svc.cluster.local
-TREK_EMAIL=bot@example.com          # dedicated account, no 2FA
-TREK_PASSWORD=...
+| Variable | Default | |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | required | |
+| `TREK_URL` | required | The instance's root, such as `https://trek.example.com`. `http` only for localhost or a Kubernetes service (`*.svc.cluster.local`) |
+| `TREK_EMAIL`, `TREK_PASSWORD` | required | The bot's own TREK account |
+| `USER_MAPPING` | empty | Who may use the bot: `telegram_id:trek_user_id:nickname,...` |
+| `WEBAPP_URL` | empty | The Mini App's public address, for the button on `/start` |
+| `PORT` | `8080` | Serves the Mini App and the health checks |
+| `LLM_API_KEY`, `LLM_BASE_URL` | empty | An OpenAI-compatible API with a model that reads images. Scanning is off unless both are set |
+| `LLM_MODEL` | `gemini-helium` | |
+| `LLM_REASONING_EFFORT` | empty | `low`, `medium` or `high`, only for a model that takes it |
+| `POLLER` | `long` | `webhook` also needs the next two |
+| `WEBHOOK_PUBLIC_URL` | empty | The `https` address Telegram posts to; give it a random path |
+| `WEBHOOK_SECRET_TOKEN` | empty | `A-Za-z0-9_-`, checked on every request |
+| `WEBHOOK_LISTEN` | `:8081` | Where the webhook server listens |
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
+| `DEV_MODE` | `false` | `true` skips the Mini App's Telegram sign-in and listens on 127.0.0.1 only |
 
-# optional
-USER_MAPPING=telegram_id:trek_user_id:nickname,...
-WEBAPP_URL=https://your-webapp-url.com
-PORT=8080
-POLLER=long                         # or "webhook", which also needs the three below
-WEBHOOK_PUBLIC_URL=...              # https URL Telegram posts to, with a random path
-WEBHOOK_SECRET_TOKEN=...            # A-Za-z0-9_-, checked on every request
-WEBHOOK_LISTEN=:8081                # where the webhook server binds
-DEV_MODE=false                      # skips Telegram auth; listens on 127.0.0.1 only
-LOG_LEVEL=INFO
-LLM_API_KEY=...                     # OpenAI-compatible vision API, for receipts
-LLM_BASE_URL=...
-LLM_MODEL=gemini-helium
-LLM_REASONING_EFFORT=               # low | medium | high, only for a reasoning model
-```
-
-The bot logs in as its own TREK account and sees only the trips it is added to. Add it when a trip starts and remove it when it ends.
+Exchange rates come from [FinMind](https://finmindtrade.com/) and need no key.
 
 ## Health checks
 
 | Route | Meaning |
 |---|---|
 | `/health` | The process is up. Use it for liveness. |
-| `/ready` | TREK answers. A TREK outage turns it to 503 without making a liveness probe restart the process, also when TREK is down as noccounting starts. |
+| `/ready` | TREK answers. A TREK outage turns it to 503 within a minute, without making a liveness probe restart the process, also when TREK is down as noccounting starts. |
 
-The image's `HEALTHCHECK` runs `noccounting healthcheck`, which asks `/ready` on `PORT`; the image is distroless, so there is no `curl` to do it.
+The image's `HEALTHCHECK` runs `noccounting healthcheck`, which asks `/ready` on `PORT`; the image is distroless, so there is no `curl` to do it. A TREK account that is refused, for a wrong password or a second factor, does end the process.
 
 ## Development
 
+Requires Go 1.27+, [`task`](https://taskfile.dev), [`go-enum`](https://github.com/abice/go-enum) and the [Tailwind CSS v4 standalone CLI](https://tailwindcss.com/blog/standalone-cli) as `tailwindcss`. `templ`, the TypeScript compiler and the linter are pinned in `go.mod` and run through `go tool`.
+
 ```sh
-task generate  # templ, TypeScript and CSS output, none of it checked in
+task generate  # templ, TypeScript and CSS output, none of it checked in; needed before the rest
+task run       # run it with .env
+task build     # generate, then build bin/noccounting
 task test      # unit tests, plus browser end-to-end tests that need Chrome (skipped without it)
 task e2e       # the browser tests alone
+task lint
+task mutate -- internal/service/expense/service.go  # break a file in small ways and list what no test notices
+node --experimental-vm-modules --test web/ts/*.test.mjs  # the Mini App's own tests, after task generate
 ```
+
+CI also runs the TREK client against a real TREK; the `trek` job in [`test.yaml`](.github/workflows/test.yaml) shows how. Point it only at a throwaway instance, since it leaves people and trips behind.
 
 The Mini App is served under a strict Content-Security-Policy: no inline scripts, and only `telegram.org`'s SDK from outside. htmx is vendored in `static/` (`task htmx` re-downloads it) rather than loaded from a CDN. The page follows Telegram's light or dark theme.
 
