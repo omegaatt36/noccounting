@@ -60,7 +60,7 @@ Environment variables only:
 
 ```sh
 TELEGRAM_BOT_TOKEN=...
-TREK_URL=https://trek.example.com   # https, no trailing slash
+TREK_URL=https://trek.example.com   # https, no trailing slash; http only for localhost or *.svc.cluster.local
 TREK_EMAIL=bot@example.com          # dedicated account, no 2FA
 TREK_PASSWORD=...
 
