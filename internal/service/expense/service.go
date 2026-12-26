@@ -238,6 +238,9 @@ type ReceiptRequest struct {
 	SplitItems bool
 	// ReceiptURL is a file already uploaded for this receipt; when set, Image is not uploaded again.
 	ReceiptURL string
+	// Uploaded, when set, is told the file Image became before any expense links
+	// it: the caller may not live to see the result.
+	Uploaded func(fileID string)
 	// ParticipantIDs share every line; empty means everyone on the trip.
 	ParticipantIDs []string
 	// ExchangeRate is the rate for a receipt in another currency than the trip's; zero leaves it to the backend.
@@ -303,6 +306,9 @@ func (s *Service) CreateFromAnalysis(ctx context.Context, trip domain.Trip, req 
 		if err != nil {
 			slog.WarnContext(ctx, "failed to upload the receipt image; filing without it", "error", err)
 			result.ReceiptMissing = true
+		}
+		if receiptURL != "" && req.Uploaded != nil {
+			req.Uploaded(receiptURL)
 		}
 	}
 	result.ReceiptURL = receiptURL

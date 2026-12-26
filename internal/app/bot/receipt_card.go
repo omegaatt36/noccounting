@@ -30,7 +30,7 @@ func (h *Handler) renderReceiptMessage(receipt *PendingReceipt, waiting int) (st
 	}
 
 	icon := "📸"
-	if len(receipt.Image) == 0 {
+	if receipt.PhotoBytes == 0 {
 		icon = "📝"
 	}
 	var sb strings.Builder
@@ -266,6 +266,7 @@ func (h *Handler) handleReceiptCallback(c tele.Context, data string) error {
 		if receipt == nil {
 			return c.Respond(&tele.CallbackResponse{Text: "這張收據已過期"})
 		}
+		h.receipts.Settle(id)
 		h.dropReceiptPrompt(userID, id)
 		_ = c.Respond(&tele.CallbackResponse{Text: "已取消"})
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -368,10 +369,16 @@ func (h *Handler) fileOnCard(telegramUserID int64, receipt *PendingReceipt, spli
 	if receipt.Tried {
 		ctx = idempotency.WithRetry(ctx)
 	}
+	image, err := h.receipts.Photo(receipt)
+	photoLost := err != nil
+	if photoLost {
+		slog.Error("Failed to read a waiting receipt's photo; filing without it", "error", err, "receipt_id", receipt.ID)
+	}
 	result, err := h.expenseService.CreateFromAnalysis(ctx, receipt.Trip, expense.ReceiptRequest{
 		Analysis:   receiptCommand(analysis),
-		Image:      receipt.Image,
+		Image:      image,
 		ReceiptURL: receipt.ReceiptURL,
+		Uploaded:   func(fileID string) { h.receipts.Uploaded(telegramUserID, receipt, fileID) },
 		PaidByID:   u.BackendUserID,
 		ShoppedAt:  day,
 		SplitItems: split,
@@ -398,7 +405,12 @@ func (h *Handler) fileOnCard(telegramUserID int64, receipt *PendingReceipt, spli
 	if result.ReceiptMissing {
 		msg += "\n\n⚠️ 收據圖片上傳失敗，沒有附在消費上"
 	}
+	if photoLost && result.ReceiptURL == "" {
+		msg += "\n\n⚠️ 收據圖片讀不到了，沒有附在消費上"
+	}
 
+	// Kept as filed before it is let go as waiting, so a restart in between finds one of the two.
+	defer h.receipts.Settle(receipt.ID)
 	filed := filedReceipt(receipt.Trip, analysis.Currency, result)
 	if filed == nil {
 		return msg, nil, nil
@@ -419,14 +431,15 @@ func (h *Handler) keepUnfiled(userID int64, receipt *PendingReceipt, why string)
 }
 
 // filingKey names one way of filing a receipt: the same card filed the same way
-// again is the same write, and one changed in between is another.
+// again is the same write, also after a restart into another version, and one
+// changed in between is another.
 func filingKey(receipt *PendingReceipt, day time.Time, split bool) string {
 	content, err := json.Marshal(struct {
 		Trip     int64
 		Day      string
 		Split    bool
-		Analysis *domain.ReceiptAnalysis
-	}{receipt.Trip.ID, day.Format(time.DateOnly), split, receipt.Analysis})
+		Analysis analysisRecord
+	}{receipt.Trip.ID, day.Format(time.DateOnly), split, newAnalysisRecord(receipt.Analysis)})
 	if err != nil {
 		return ""
 	}
@@ -511,19 +524,9 @@ func (h *Handler) showReceiptCard(c tele.Context, status *tele.Message, id strin
 	if !ok {
 		return nil
 	}
-	card := status
-	if card != nil {
-		if _, err := c.Bot().Edit(card, msg, keyboard); err != nil && !messageUnchanged(err) {
-			slog.Warn("Failed to edit message; sending a new one", "error", err)
-			card = nil
-		}
-	}
-	if card == nil {
-		sent, err := c.Bot().Send(c.Recipient(), msg, keyboard)
-		if err != nil {
-			return err
-		}
-		card = sent
+	card, err := putCard(c.Bot(), c.Recipient(), status, msg, keyboard)
+	if err != nil {
+		return err
 	}
 	h.receipts.Update(userID, id, func(r *PendingReceipt) { r.Card = card })
 
@@ -537,6 +540,19 @@ func (h *Handler) showReceiptCard(c tele.Context, status *tele.Message, id strin
 		}
 	}
 	return nil
+}
+
+// putCard draws a card on the message it stands on, or in a new one when there is
+// none or the edit is refused, and returns which.
+func putCard(api tele.API, to tele.Recipient, card *tele.Message, msg string, keyboard *tele.ReplyMarkup) (*tele.Message, error) {
+	if card != nil {
+		_, err := api.Edit(card, msg, keyboard)
+		if err == nil || messageUnchanged(err) {
+			return card, nil
+		}
+		slog.Warn("Failed to edit message; sending a new one", "error", err)
+	}
+	return api.Send(to, msg, keyboard)
 }
 
 // redrawCard draws a waiting receipt's card again where it already stands.

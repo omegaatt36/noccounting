@@ -27,8 +27,9 @@ const stepsPerUse = 40
 
 // TestRandomUse sends photos and lines and presses whatever buttons the chat
 // shows, in random order, while TREK sometimes refuses a write or loses its
-// answer. After each step nobody may be left without an answer, and no receipt,
-// amount or photo may be lost. BOT_USES=20000 looks further than a normal run.
+// answer, and while noccounting is restarted or killed half way. After each step
+// nobody may be left without an answer, and no receipt, amount or photo may be
+// lost. BOT_USES=20000 looks further than a normal run.
 func TestRandomUse(t *testing.T) {
 	uses := 1000
 	if raw := os.Getenv("BOT_USES"); raw != "" {
@@ -39,19 +40,21 @@ func TestRandomUse(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		name             string
-		refused, unheard float64
+		name                      string
+		refused, unheard, restart float64
 	}{
 		{name: "TREK answers"},
 		{name: "TREK refuses some writes", refused: 0.2},
 		{name: "TREK loses some answers", refused: 0.1, unheard: 0.2},
+		{name: "noccounting restarts", restart: 0.1},
+		{name: "noccounting restarts and TREK loses some answers", refused: 0.1, unheard: 0.2, restart: 0.1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			var shortest *randomUse
 			var failures int
 			for seed := range uint64(uses) {
-				use := newRandomUse(seed, tt.refused, tt.unheard)
+				use := newRandomUse(seed, tt.refused, tt.unheard, tt.restart)
 				if use.run(); use.problem == "" {
 					continue
 				}
@@ -73,25 +76,38 @@ type randomUse struct {
 	random  *rand.Rand
 	trek    *fakeTREK
 	chat    *fakeChat
+	start   func() *Handler
 	handler *Handler
+	// restart is how often noccounting is started again between two steps, and
+	// how often it is killed while it reads, files or deletes.
+	restart float64
+	killed  bool
 	steps   []string
 	problem string
 }
 
-func newRandomUse(seed uint64, refused, unheard float64) *randomUse {
+func newRandomUse(seed uint64, refused, unheard, restart float64) *randomUse {
 	random := rand.New(rand.NewPCG(seed, 0))
 	ledger := &fakeTREK{
-		random: random, refused: refused, unheard: unheard,
+		random: random, refused: refused, unheard: unheard, killed: restart,
 		rows: map[int64][]domain.Expense{}, answers: map[string]string{}, photos: map[string]bool{},
 	}
 	users := user.NewService(&fakeUserRepo{users: map[int64]*domain.User{
 		testTelegramUserID: {TelegramID: testTelegramUserID, BackendUserID: testBackendUserID},
 	}})
-	expenses := expense.NewService(ledger, &stubRateFetcher{}, stubRandomAnalyzer{random})
-	return &randomUse{
-		seed: seed, random: random, trek: ledger, chat: &fakeChat{},
-		handler: NewHandler(users, expenses, trip.NewService(stubTokyoAndTaipei{}), ""),
+	expenses := expense.NewService(ledger, &stubRateFetcher{}, stubRandomAnalyzer{random, restart})
+	use := &randomUse{seed: seed, random: random, trek: ledger, chat: &fakeChat{}, restart: restart}
+	files := newFakeStateFiles()
+	use.start = func() *Handler {
+		handler := NewHandler(users, expenses, trip.NewService(stubTokyoAndTaipei{}), "")
+		if restart > 0 {
+			handler.restoreFrom(files)
+			handler.resume(use.chat)
+		}
+		return handler
 	}
+	use.handler = use.start()
+	return use
 }
 
 func (u *randomUse) run() {
@@ -107,8 +123,20 @@ func (u *randomUse) run() {
 		u.steps = append(u.steps, step)
 
 		err := u.handle(update)
+		if u.killed || u.random.Float64() < u.restart {
+			u.steps = append(u.steps, "restarts")
+			u.handler = u.start()
+		}
 
 		switch {
+		case u.killed:
+			// Nobody is answered then; what counts is what comes back.
+			u.steps[len(u.steps)-1] = "is killed on the way and restarts"
+			if step == "sends a photo" && len(u.waiting()) != len(waiting)+1 {
+				u.problem = "the photo that was being read is gone"
+				return
+			}
+			u.problem = cmp.Or(u.checkReceipts(waiting, step), u.checkPhotos(step))
 		case err != nil:
 			u.problem = "the handler failed: " + err.Error()
 		case update.callback != nil && len(update.responded) == 0:
@@ -163,7 +191,13 @@ func (u *randomUse) nextUpdate() (string, *chatUpdate) {
 	return pressed("presses", shown[u.random.IntN(len(shown))])
 }
 
-func (u *randomUse) handle(update *chatUpdate) error {
+func (u *randomUse) handle(update *chatUpdate) (err error) {
+	defer func() {
+		recovered := recover()
+		if u.killed = isKill(recovered); recovered != nil && !u.killed {
+			panic(recovered)
+		}
+	}()
 	switch {
 	case update.callback != nil:
 		return u.handler.handleCallback(update)
@@ -232,7 +266,8 @@ func (u *randomUse) checkReceipts(before map[string]uint64, step string) string 
 	return ""
 }
 
-// checkPhotos finds photos nothing holds. Deleting an expense with /edit leaves
+// checkPhotos finds photos nothing holds. A receipt whose undo was cut short
+// holds its photo until it is undone again. Deleting an expense with /edit leaves
 // its photo in TREK, unlike undo and cancel.
 func (u *randomUse) checkPhotos(step string) string {
 	kept := map[string]bool{}
@@ -243,6 +278,11 @@ func (u *randomUse) checkPhotos(step string) string {
 	}
 	for _, id := range u.handler.receipts.IDs(testTelegramUserID) {
 		u.handler.receipts.Update(testTelegramUserID, id, func(r *PendingReceipt) { kept[r.ReceiptURL] = true })
+	}
+	for _, filed := range u.handler.filed.byUser[testTelegramUserID] {
+		if u.restart > 0 {
+			kept[filed.PhotoID] = true
+		}
 	}
 	for photo := range u.trek.photos {
 		switch {
@@ -262,8 +302,9 @@ type fakeTREK struct {
 	expense.AccountingRepo // unused methods panic
 
 	random *rand.Rand
-	// refused is how often a write fails, unheard how often one that worked seems to.
-	refused, unheard float64
+	// refused is how often a write fails, unheard how often one that worked
+	// seems to, and killed how often noccounting does not live to hear it.
+	refused, unheard, killed float64
 
 	rows    map[int64][]domain.Expense
 	answers map[string]string
@@ -272,6 +313,12 @@ type fakeTREK struct {
 }
 
 var errTREK = errors.New("TREK is down")
+
+func (f *fakeTREK) mayKill() {
+	if f.random.Float64() < f.killed {
+		panic(errKilled)
+	}
+}
 
 func (f *fakeTREK) row(tripID int64, id string) *domain.Expense {
 	rows := f.rows[tripID]
@@ -305,6 +352,7 @@ func (f *fakeTREK) CreateExpense(ctx context.Context, selected domain.Trip, e *d
 	e.ID = f.nextID()
 	f.answers[key] = e.ID
 	f.rows[selected.ID] = append(f.rows[selected.ID], *e)
+	f.mayKill()
 	if f.random.Float64() < f.unheard {
 		return errTREK
 	}
@@ -351,6 +399,7 @@ func (f *fakeTREK) DeleteExpense(_ context.Context, selected domain.Trip, id str
 		return domain.ErrExpenseNotFound
 	}
 	f.rows[selected.ID] = slices.Delete(rows, at, at+1)
+	f.mayKill()
 	return nil
 }
 
@@ -383,9 +432,15 @@ func (stubTokyoAndTaipei) ListTrips(context.Context) ([]domain.Trip, error) {
 	}, nil
 }
 
-type stubRandomAnalyzer struct{ random *rand.Rand }
+type stubRandomAnalyzer struct {
+	random *rand.Rand
+	killed float64
+}
 
 func (s stubRandomAnalyzer) Analyze(context.Context, []byte) (*domain.ReceiptAnalysis, error) {
+	if s.random.Float64() < s.killed {
+		panic(errKilled)
+	}
 	if s.random.IntN(6) == 0 {
 		return nil, errors.New("the photo is a blur")
 	}

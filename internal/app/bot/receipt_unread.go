@@ -20,11 +20,10 @@ func tripCurrency(trip domain.Trip) domain.Currency {
 	return domain.CurrencyTWD
 }
 
-// keepUnread puts up a card for a photo that could not be read, with nothing
-// filled in: it can be read again, or filled in by hand and filed with its photo.
-func (h *Handler) keepUnread(c tele.Context, status *tele.Message, current domain.Trip, image []byte, why error) error {
-	userID := c.Sender().ID
-	id, ok := h.receipts.Add(userID, &PendingReceipt{
+// unreadReceipt is a photo with nothing filled in: it can be read again, or
+// filled in by hand and filed with its photo. status becomes its card.
+func (h *Handler) unreadReceipt(userID int64, current domain.Trip, status *tele.Message, image []byte) *PendingReceipt {
+	return &PendingReceipt{
 		Trip: current,
 		Analysis: &domain.ReceiptAnalysis{
 			Summary:       "收據",
@@ -32,14 +31,10 @@ func (h *Handler) keepUnread(c tele.Context, status *tele.Message, current domai
 			Category:      domain.CategoryFood,
 			PaymentMethod: domain.PaymentMethodCash,
 		},
-		Image:  image,
-		Day:    h.userService.Today(userID, current),
-		Unread: why,
-	})
-	if !ok {
-		return show(c, status, "❌ 無法辨識這張收據，而且待確認的收據太多，所以沒有留下，請先記好或取消幾張再傳")
+		Image: image,
+		Day:   h.userService.Today(userID, current),
+		Card:  status,
 	}
-	return h.showReceiptCard(c, status, id)
 }
 
 // unreadCard adds to the card of a photo that could not be read why, and what
@@ -50,18 +45,22 @@ func unreadCard(receipt *PendingReceipt, msg string, keyboard *tele.ReplyMarkup)
 	}
 	again := (&tele.ReplyMarkup{}).Data("🔄 再辨識一次", "receipt", "reread", receipt.ID)
 	keyboard.InlineKeyboard = append([][]tele.InlineButton{{*again.Inline()}}, keyboard.InlineKeyboard...)
-	return msg + "\n\n❌ 無法辨識這張收據，照片還留著。可以再辨識一次，或自己填名稱和合計，記下時會附上照片", keyboard
+	why := "❌ 無法辨識這張收據，照片還留著"
+	if errors.Is(receipt.Unread, errReadCutShort) {
+		why = "⚠️ 辨識到一半時 bot 重新啟動了，照片還留著"
+	}
+	return msg + "\n\n" + why + "。可以再辨識一次，或自己填名稱和合計，記下時會附上照片", keyboard
 }
 
 // rereadReceipt reads the photo of an unread receipt again and draws its card anew.
 func (h *Handler) rereadReceipt(c tele.Context, id string) error {
 	userID := c.Sender().ID
 	var (
-		image []byte
-		busy  bool
+		waiting PendingReceipt
+		busy    bool
 	)
 	found := h.receipts.Update(userID, id, func(r *PendingReceipt) {
-		busy, image = r.Rereading, r.Image
+		busy, waiting = r.Rereading, *r
 		r.Rereading = true
 	})
 	if !found {
@@ -79,12 +78,16 @@ func (h *Handler) rereadReceipt(c tele.Context, id string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), readTimeout)
 	defer cancel()
-	analysis, err := h.expenseService.AnalyzeReceipt(ctx, image)
+	var analysis *domain.ReceiptAnalysis
+	image, err := h.receipts.Photo(&waiting)
+	if err == nil {
+		analysis, err = h.expenseService.AnalyzeReceipt(ctx, image)
+	}
 	if err != nil {
 		slog.Error("Receipt analysis failed again", "error", err)
 	}
 	found = h.receipts.Update(userID, id, func(r *PendingReceipt) {
-		r.Rereading, r.Unread = false, err
+		r.Rereading, r.CutShort, r.Unread = false, workNone, err
 		if err != nil {
 			return
 		}
