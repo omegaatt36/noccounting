@@ -99,25 +99,27 @@ func (h *Handler) readReceipt(c tele.Context, file *tele.File) error {
 
 	slog.Debug("Downloaded photo from Telegram", "bytes", len(imageData))
 
+	userID := c.Sender().ID
+	receipt := h.unreadReceipt(userID, current, status, imageData)
+	h.receipts.Hold(userID, receipt)
+
+	refused := "⚠️ 待確認的收據太多，這張沒有記下，請先記好或取消幾張再傳"
 	analysis, err := h.expenseService.AnalyzeReceipt(ctx, imageData)
 	if err != nil {
 		slog.Error("Receipt analysis failed", "error", err)
-		return h.keepUnread(c, status, current, imageData, err)
+		receipt.Unread = err
+		refused = "❌ 無法辨識這張收據，而且待確認的收據太多，所以沒有留下，請先記好或取消幾張再傳"
+	} else {
+		receipt.Analysis = analysis
+		receipt.Day = expense.ReceiptDay(analysis, current, h.userService.Today(userID, current))
+		receipt.Duplicate = h.duplicateNote(userID, "", current, receipt.Day, *analysis)
 	}
-
-	receipt := &PendingReceipt{
-		Trip:     current,
-		Analysis: analysis,
-		Image:    imageData,
-		Day:      expense.ReceiptDay(analysis, current, h.userService.Today(c.Sender().ID, current)),
-	}
-	receipt.Duplicate = h.duplicateNote(c.Sender().ID, "", current, receipt.Day, *analysis)
 	// The count above is checked before the photo is read; photos of one album
 	// pass it together, and large files can fill the store sooner, so the store
 	// has the last word.
-	id, ok := h.receipts.Add(c.Sender().ID, receipt)
+	id, ok := h.receipts.Add(userID, receipt)
 	if !ok {
-		return show(c, status, "⚠️ 待確認的收據太多，這張沒有記下，請先記好或取消幾張再傳")
+		return show(c, status, refused)
 	}
 	return h.showReceiptCard(c, status, id)
 }

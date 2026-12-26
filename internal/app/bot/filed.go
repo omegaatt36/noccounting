@@ -29,6 +29,7 @@ type FiledReceipts struct {
 	// undone remembers when a receipt was taken for undo, so a later tap on
 	// its card can say it is already undone instead of that it expired.
 	undone map[int64]map[string]time.Time
+	kept   keptFiles
 	now    func() time.Time
 }
 
@@ -36,21 +37,78 @@ func NewFiledReceipts() *FiledReceipts {
 	return &FiledReceipts{
 		byUser: make(map[int64]map[string]*FiledReceipt),
 		undone: make(map[int64]map[string]time.Time),
+		kept:   keptFiles{prefix: "filed-"},
 		now:    time.Now,
 	}
+}
+
+// restore takes over what the last process kept in files and returns the ids of
+// all of them, the expired ones included.
+func (f *FiledReceipts) restore(files StateFiles) map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	known := make(map[string]bool)
+	f.kept.files = files
+	f.kept.load(func(id string, data []byte) error {
+		record, err := decodeRecord[filedRecord](data)
+		if err != nil {
+			return err
+		}
+		known[id] = true
+		if record.UndoneAt.IsZero() {
+			f.putLocked(record.UserID, id, record.receipt())
+		} else {
+			f.markUndoneLocked(record.UserID, id, record.UndoneAt)
+		}
+		return nil
+	})
+	f.sweepLocked()
+	return known
+}
+
+// Sweep drops what expired, which otherwise waits for the person's next tap.
+func (f *FiledReceipts) Sweep() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweepLocked()
+}
+
+func (f *FiledReceipts) sweepLocked() {
+	for userID := range f.byUser {
+		f.liveLocked(userID)
+	}
+	for userID := range f.undone {
+		f.undoneLocked(userID)
+	}
+	f.kept.sweep(f.now().Add(-pendingReceiptTTL))
+}
+
+func (f *FiledReceipts) putLocked(userID int64, id string, receipt *FiledReceipt) {
+	filed := f.byUser[userID]
+	if filed == nil {
+		filed = make(map[string]*FiledReceipt)
+		f.byUser[userID] = filed
+	}
+	filed[id] = receipt
+}
+
+func (f *FiledReceipts) markUndoneLocked(userID int64, id string, at time.Time) {
+	undone := f.undone[userID]
+	if undone == nil {
+		undone = make(map[string]time.Time)
+		f.undone[userID] = undone
+	}
+	undone[id] = at
 }
 
 func (f *FiledReceipts) Put(userID int64, id string, receipt *FiledReceipt) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	filed := f.liveLocked(userID)
-	if filed == nil {
-		filed = make(map[string]*FiledReceipt)
-		f.byUser[userID] = filed
-	}
 	receipt.FiledAt = f.now()
-	filed[id] = receipt
+	f.putLocked(userID, id, receipt)
+	f.kept.save(id, newFiledRecord(userID, receipt))
 }
 
 // Get returns the filed receipt, or nil once it has expired or been undone.
@@ -61,6 +119,8 @@ func (f *FiledReceipts) Get(userID int64, id string) *FiledReceipt {
 }
 
 // Take removes and returns the filed receipt, so two taps on undo delete it once.
+// Its file stays as it was until Undid or Restore, so a restart half way through
+// leaves it to be undone again.
 func (f *FiledReceipts) Take(userID int64, id string) *FiledReceipt {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -69,14 +129,16 @@ func (f *FiledReceipts) Take(userID int64, id string) *FiledReceipt {
 	receipt := filed[id]
 	delete(filed, id)
 	if receipt != nil {
-		undone := f.undoneLocked(userID)
-		if undone == nil {
-			undone = make(map[string]time.Time)
-			f.undone[userID] = undone
-		}
-		undone[id] = f.now()
+		f.markUndoneLocked(userID, id, f.now())
 	}
 	return receipt
+}
+
+// Undid records that everything the taken receipt was filed as is deleted.
+func (f *FiledReceipts) Undid(userID int64, id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kept.save(id, filedRecord{Version: recordVersion, UserID: userID, UndoneAt: f.now()})
 }
 
 // Undone reports a receipt taken for undo within the last filedReceiptTTL.
@@ -93,6 +155,7 @@ func (f *FiledReceipts) undoneLocked(userID int64) map[string]time.Time {
 	for id, at := range undone {
 		if at.Before(cutoff) {
 			delete(undone, id)
+			f.kept.remove(id)
 		}
 	}
 	if len(undone) == 0 {
@@ -107,13 +170,9 @@ func (f *FiledReceipts) Restore(userID int64, id string, receipt *FiledReceipt) 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	filed := f.liveLocked(userID)
-	if filed == nil {
-		filed = make(map[string]*FiledReceipt)
-		f.byUser[userID] = filed
-	}
-	filed[id] = receipt
-	delete(f.undoneLocked(userID), id)
+	delete(f.undone[userID], id)
+	f.putLocked(userID, id, receipt)
+	f.kept.save(id, newFiledRecord(userID, receipt))
 }
 
 func (f *FiledReceipts) liveLocked(userID int64) map[string]*FiledReceipt {
@@ -122,6 +181,7 @@ func (f *FiledReceipts) liveLocked(userID int64) map[string]*FiledReceipt {
 	for id, receipt := range filed {
 		if receipt.FiledAt.Before(cutoff) {
 			delete(filed, id)
+			f.kept.remove(id)
 		}
 	}
 	if len(filed) == 0 {

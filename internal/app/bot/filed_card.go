@@ -153,6 +153,7 @@ func (h *Handler) undoFiled(c tele.Context, id string, filed *FiledReceipt) erro
 	if len(kept) == 0 {
 		_ = c.Respond(&tele.CallbackResponse{Text: "已撤銷"})
 		note := fmt.Sprintf("↩️ 已撤銷，刪除了 %d 筆", len(filed.Expenses)) + h.trashPhoto(ctx, filed.Trip, filed.PhotoID)
+		h.filed.Undid(c.Sender().ID, id)
 		return show(c, card, withNote(card, note))
 	}
 

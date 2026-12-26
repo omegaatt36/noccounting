@@ -26,6 +26,8 @@ type Config struct {
 	WebhookPublicURL   string
 	WebhookListen      string
 	WebhookSecretToken string
+	// State keeps waiting and filed receipts over a restart; nil forgets them.
+	State StateFiles
 }
 
 // commands is the menu Telegram clients show; keep it in step with Handler.RegisterHandlers.
@@ -67,6 +69,7 @@ type Bot struct {
 	bot     *tele.Bot
 	webhook *tele.Webhook // nil unless Poller is PollerWebhook
 	handler *Handler
+	stopped chan struct{}
 }
 
 func New(
@@ -112,6 +115,9 @@ func New(
 	}
 
 	handler := NewHandler(userService, expenseService, tripService, cfg.WebAppURL)
+	if cfg.State != nil {
+		handler.restoreFrom(cfg.State)
+	}
 	handler.RegisterHandlers(teleBot)
 
 	return &Bot{
@@ -119,6 +125,7 @@ func New(
 		bot:     teleBot,
 		webhook: webhook,
 		handler: handler,
+		stopped: make(chan struct{}),
 	}, nil
 }
 
@@ -153,10 +160,30 @@ func (b *Bot) Start() error {
 		slog.Info("Bot started...", "username", b.bot.Me.Username)
 		b.bot.Start()
 	}()
+	go b.handler.resume(b.bot)
+	go b.sweep()
 	return nil
+}
+
+// sweepInterval is how long an expired receipt may stay once nobody uses the bot.
+const sweepInterval = time.Hour
+
+func (b *Bot) sweep() {
+	ticker := time.NewTicker(sweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-b.stopped:
+			return
+		case <-ticker.C:
+			b.handler.receipts.Sweep()
+			b.handler.filed.Sweep()
+		}
+	}
 }
 
 func (b *Bot) Stop() {
 	slog.Info("Shutting down bot...")
+	close(b.stopped)
 	b.bot.Stop()
 }

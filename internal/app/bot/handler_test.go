@@ -182,7 +182,7 @@ type spyBotAPI struct {
 func (m *spyBotAPI) Send(_ tele.Recipient, what any, _ ...any) (*tele.Message, error) {
 	m.sent = append(m.sent, what)
 	text, _ := what.(string)
-	return &tele.Message{ID: len(m.sent), Text: text}, nil
+	return &tele.Message{ID: len(m.sent), Text: text, Chat: &tele.Chat{ID: testTelegramUserID}}, nil
 }
 
 func (m *spyBotAPI) File(_ *tele.File) (io.ReadCloser, error) {
