@@ -30,7 +30,10 @@ type Expense struct {
 	// for, adding up to Price, PaidByID being the first of them. They are empty
 	// for any other expense, and can only be changed in the backend.
 	Payments []Payment
-	// Empty participants default to everyone on the trip, shared equally.
+	// ParticipantIDs share the expense equally. A new expense without any is
+	// shared by everyone on the trip. A stored one without any counts toward the
+	// totals only and is settled between nobody, and an edit without any leaves
+	// who shares it as stored.
 	ParticipantIDs []string
 	// SplitLocked marks an expense several people owe amounts of their own on.
 	// Only its name, category, method and day can change, since noccounting

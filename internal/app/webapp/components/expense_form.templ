@@ -56,6 +56,9 @@ templ ExpenseForm() {
 			<p id="payers-lock-note" role="status" class="hidden mt-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
 				🔒 這筆是多人一起付的，每個人付的金額會照原樣保留。金額、幣別和付款人請到 TREK 修改。
 			</p>
+			<p id="unshared-note" role="status" class="hidden mt-2 rounded-lg border border-border bg-card px-3 py-2 text-sm text-muted-foreground">
+				這筆沒有人分攤，只算進總額，不算進結算。要分攤的話，在「平分給」點選要分的人。
+			</p>
 		</div>
 		<h1 id="form-title" class="sr-only">新增消費</h1>
 		<div id="scan-status" role="status" class="hidden items-center gap-1.5 text-sm text-primary font-medium animate-pulse">

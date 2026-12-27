@@ -76,9 +76,6 @@ func (s *Service) GetExpense(ctx context.Context, trip domain.Trip, id string) (
 }
 
 func (s *Service) UpdateExpense(ctx context.Context, trip domain.Trip, expense *domain.Expense) error {
-	if err := s.defaultParticipants(ctx, trip, expense); err != nil {
-		return err
-	}
 	return s.repo.UpdateExpense(ctx, trip, expense)
 }
 

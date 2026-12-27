@@ -119,6 +119,28 @@ func TestHandleUpdateExpense_SeveralPayersStayMarkedWhileTheRestChanges(t *testi
 	}
 }
 
+func TestHandleUpdateExpense_AnExpenseNobodyShares(t *testing.T) {
+	for name, chosen := range map[string][]string{"stays that way": nil, "is shared by whoever is chosen": {"3", "8"}} {
+		t.Run(name, func(t *testing.T) {
+			stored := storedExpense()
+			stored.ParticipantIDs = nil
+			repo := &stubAccountingRepo{expenses: []domain.Expense{stored}, members: []domain.Member{{ID: "3"}, {ID: "8"}, {ID: "42"}}}
+			handler, _ := devHandler(t, repo, twoTrips{})
+
+			form := expenseForm(map[string]string{"expense_id": "7", "name": "tsukemen", "price": "1000", "currency": "JPY", "exchange_rate": "0.215"})
+			form["participants"] = chosen
+			put(t, handler.handleUpdateExpense, "/api/expense", form)
+
+			if len(repo.updated) != 1 {
+				t.Fatalf("updates = %d, want 1", len(repo.updated))
+			}
+			if got := repo.updated[0]; got.Name != "tsukemen" || !slices.Equal(got.ParticipantIDs, chosen) {
+				t.Errorf("updated = %+v, want the new name, shared by %v", got, chosen)
+			}
+		})
+	}
+}
+
 func TestHandleUpdateExpense_ALockedSplitPassesOnWhatIsPosted(t *testing.T) {
 	stored := storedExpense()
 	stored.SplitLocked = true

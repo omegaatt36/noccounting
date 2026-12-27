@@ -76,6 +76,8 @@ An expense split by person is locked: its name, category, payment method and (in
 
 An expense that several people paid for, which only TREK can record, keeps what each of them paid. Its amount, currency and payer can be changed only in TREK, and everything else here as usual.
 
+An expense that nobody shares, which only TREK can record, counts toward the totals and not toward the balances. Editing it leaves it that way, unless people are ticked under 平分給.
+
 Deleting an expense leaves its receipt photo in TREK's files. Only 撤銷 on a card removes both.
 
 ## Who paid

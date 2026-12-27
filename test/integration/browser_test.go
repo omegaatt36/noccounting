@@ -255,6 +255,45 @@ func TestBrowserEditsAnExpenseSeveralPeoplePaid(t *testing.T) {
 	app.requireNoProblems()
 }
 
+func TestBrowserEditsAnExpenseNobodyShares(t *testing.T) {
+	app := newBrowserApp(t, appOptions{})
+	stored := domain.Expense{
+		ID: "exp-0", Name: "機場接送", Price: 1200, Currency: domain.CurrencyTWD, Category: domain.CategoryTransport,
+		Method: domain.PaymentMethodCash, PaidByID: "9", ShoppedAt: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
+	}
+	app.repo.expenses = []domain.Expense{stored}
+	app.open()
+	app.waitReady()
+	open := func() {
+		t.Helper()
+		app.waitFor("the list", app.visible(`#list-content [data-edit]`))
+		app.click(`#list-content [data-edit]`)
+		app.waitFor("the note that nobody shares it", app.visible("#unshared-note"))
+	}
+
+	app.click("#nav-list")
+	open()
+	assert.Contains(t, app.text(`document.getElementById("details-summary").textContent`), "沒有人分攤")
+	app.run(chromedp.SetValue(chromedp.CSS("#name"), "計程車"))
+	app.click("#submit-btn")
+	app.waitFor("the renamed expense", `document.getElementById("list-content")?.innerText.includes("計程車")`)
+	want := stored
+	want.Name = "計程車"
+	assert.Equal(t, want, app.expenseAt(0), "everything but the name is as stored, shared by nobody")
+	assert.False(t, app.flag(app.visible("#unshared-note")))
+	assert.True(t, app.flag(`[...document.querySelectorAll("#participants input")].every((box) => box.checked)`), "a new expense is shared by everyone again")
+
+	open()
+	app.click("#details-toggle")
+	app.waitFor("the people", app.visible("#participants"))
+	app.click(`#participants label:has(input[value="8"])`)
+	assert.Contains(t, app.text(`document.getElementById("details-summary").textContent`), "只算 Alice")
+	app.click("#submit-btn")
+	app.waitFor("the list", app.visible("#view-list"))
+	assert.Equal(t, []string{"8"}, app.expenseAt(0).ParticipantIDs)
+	app.requireNoProblems()
+}
+
 func toastSaying(text string) string {
 	return fmt.Sprintf(`[...document.querySelectorAll("[data-slot=toast]")].some((el) => el.textContent.includes(%q))`, text)
 }

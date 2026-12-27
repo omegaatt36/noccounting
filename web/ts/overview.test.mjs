@@ -14,6 +14,12 @@ test("people who owe amounts of their own do not read as sharing equally", () =>
   assert.equal(detailsSummary({ ...base, ownAmounts: true }), "💵 現金・R 付・今天・R、M 各自金額");
 });
 
+test("nobody ticked is said only of an expense stored that way", () => {
+  assert.equal(detailsSummary({ ...base, people: [], unshared: true }), "💵 現金・R 付・今天・沒有人分攤");
+  assert.equal(detailsSummary({ ...base, unshared: true }), "💵 現金・R 付・今天・R、M 平分");
+  assert.equal(detailsSummary({ ...base, people: [] }), "💵 現金・R 付・今天");
+});
+
 test("a receipt given out by line names its category and leaves the shares to the lines", () => {
   assert.equal(detailsSummary({ ...base, category: "🛍️ 購物", people: null }), "🛍️ 購物・💵 現金・R 付・今天");
 });
