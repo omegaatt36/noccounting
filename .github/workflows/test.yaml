@@ -42,7 +42,10 @@ jobs:
       - name: Test web lifecycle
         run: node --experimental-vm-modules --test web/ts/*.test.mjs
       # Starts a TREK in Docker as well, and fails rather than skips without it.
-      - run: go test ./... -race -coverprofile=coverage.out
+      # Apart from the rest, and before it: TestTREK's containers coming and going
+      # change the network, and Chrome then drops whatever it is loading.
+      - run: go test ./test/integration -race
+      - run: go test $(go list ./... | grep -v /test/integration) -race -coverprofile=coverage.out
       - run: go tool cover -func=coverage.out
       - run: go vet -all ./...
       - run: go tool golangci-lint run
