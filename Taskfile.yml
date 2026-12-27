@@ -53,6 +53,11 @@ tasks:
     cmds:
       - go test ./test/integration -run TestBrowser -v
 
+  trek:
+    desc: Run the TREK client against a real TREK alone (needs Docker, which starts a throwaway one)
+    cmds:
+      - go test ./internal/repository/trek -run TestTREK -count=1 -v
+
   htmx:
     desc: Re-download the vendored htmx (bump the version here, never load it from a CDN)
     cmds:
