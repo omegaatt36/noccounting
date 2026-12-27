@@ -326,12 +326,13 @@ func (r *tripRepo) participantsFor(ctx context.Context, e *domain.Expense) ([]in
 	return participants, nil
 }
 
-// Omitted ticket_json preserves existing lines; omitted payers preserves attribution.
+// Omitted ticket_json preserves existing lines; omitted payers and total_price
+// preserve who paid how much.
 type budgetItemRequest struct {
 	Name         string          `json:"name"`
 	Category     string          `json:"category"`
 	Currency     domain.Currency `json:"currency"`
-	TotalPrice   float64         `json:"total_price"`
+	TotalPrice   float64         `json:"total_price,omitempty"`
 	ExchangeRate float64         `json:"exchange_rate"`
 	Note         string          `json:"note"`
 	ExpenseDate  string          `json:"expense_date"`
@@ -432,16 +433,6 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 		return r.updateLockedExpense(ctx, itemID, e)
 	}
 
-	body, err := r.newBudgetItem(ctx, e)
-	if err != nil {
-		return err
-	}
-
-	// TREK keeps absent payers; an empty array clears them.
-	if body.Payers == nil {
-		body.Payers = &[]TrekPayer{}
-	}
-
 	row, err := r.storedRowOf(ctx, itemID)
 	if err != nil {
 		return err
@@ -450,16 +441,50 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	if row.item.splitLocked() {
 		return fmt.Errorf("%w: %q was given amounts per person in TREK", domain.ErrUnsupportedSplit, e.Name)
 	}
+	// Either side can be the newer one: e may have been read before the others
+	// were added in TREK, or before they were taken off.
+	if e.SeveralPayers || row.item.severalPayers() {
+		return r.updateKeepingPayers(ctx, itemID, e, row)
+	}
+
+	body, err := r.newBudgetItem(ctx, e)
+	if err != nil {
+		return err
+	}
+	// TREK keeps absent payers; an empty array clears them.
+	if body.Payers == nil {
+		body.Payers = &[]TrekPayer{}
+	}
 	body.Note = encodeNote(e.Method, row.noteText)
 	r.keepStoredAmount(&body, e, row.item)
 
-	if payerIDs := row.item.payerIDs(); len(payerIDs) > 1 {
-		slog.WarnContext(ctx, "the TREK budget item was paid by several users, and this update rewrites them with the single payer noccounting records; the split is replaced by the expense's full total",
-			"trip_id", r.tripID, "item_id", itemID, "name", e.Name,
-			"paid_by", e.PaidByID, "split_payers", payerIDs)
+	return r.putBudgetItem(ctx, itemID, e, body, body.TotalPrice)
+}
+
+// updateKeepingPayers edits an expense several people paid for. The payers and
+// the total they add up to are left out of the update, so TREK keeps both.
+func (r *tripRepo) updateKeepingPayers(ctx context.Context, itemID int64, e *domain.Expense, row storedRow) error {
+	field, err := r.paymentChange(e, row.item)
+	if err != nil {
+		return err
+	}
+	if field != "" {
+		return fmt.Errorf("%w: the %s of %q", domain.ErrSeveralPayers, field, e.Name)
 	}
 
-	return r.putBudgetItem(ctx, itemID, e, body, body.TotalPrice)
+	// The first payer may have left the trip since, which is no reason to refuse
+	// an edit that does not write them.
+	unpaid := *e
+	unpaid.PaidByID = ""
+	body, err := r.newBudgetItem(ctx, &unpaid)
+	if err != nil {
+		return err
+	}
+	body.Note = encodeNote(e.Method, row.noteText)
+	r.keepStoredAmount(&body, e, row.item)
+	body.Payers, body.TotalPrice = nil, 0
+
+	return r.putBudgetItem(ctx, itemID, e, body, row.item.TotalPrice)
 }
 
 // keepStoredAmount puts the stored total and line prices into an edit that did
@@ -477,8 +502,10 @@ func (r *tripRepo) keepStoredAmount(body *budgetItemRequest, e *domain.Expense, 
 
 	whole := body.TotalPrice == stored.TotalPrice
 	body.TotalPrice = stored.TotalPrice
-	for i := range *body.Payers {
-		(*body.Payers)[i].Amount = stored.TotalPrice
+	if body.Payers != nil {
+		for i := range *body.Payers {
+			(*body.Payers)[i].Amount = stored.TotalPrice
+		}
 	}
 	if body.TicketJSON == "" {
 		return
@@ -550,6 +577,29 @@ func (r *tripRepo) updateLockedExpense(ctx context.Context, itemID int64, e *dom
 // lockedChange names the first thing e changes that the stored members' amounts
 // hang on, or nothing when e leaves all of them alone.
 func (r *tripRepo) lockedChange(e *domain.Expense, item budgetItem) (string, error) {
+	if field, err := r.paymentChange(e, item); err != nil || field != "" {
+		return field, err
+	}
+	currency := item.currencyOr(r.baseCurrency)
+	if !sameMembers(e.ParticipantIDs, item.memberIDs()) {
+		return "split", nil
+	}
+	// A row without a frozen rate was read at whatever was quoted then, so there is no stored rate to differ from.
+	if !sameCurrency(currency, r.baseCurrency) && hasRate(e.ExchangeRate) && hasFrozenRate(item.ExchangeRate) {
+		rate, err := fromTrekRate(item.ExchangeRate)
+		if err != nil {
+			return "", err
+		}
+		if !e.ExchangeRate.Equal(rate) {
+			return "exchange rate", nil
+		}
+	}
+	return "", nil
+}
+
+// paymentChange names the first thing e changes about what was paid and by whom,
+// or nothing when e leaves all of it alone.
+func (r *tripRepo) paymentChange(e *domain.Expense, item budgetItem) (string, error) {
 	currency := item.currencyOr(r.baseCurrency)
 	if !sameCurrency(e.Currency, currency) {
 		return "currency", nil
@@ -563,19 +613,6 @@ func (r *tripRepo) lockedChange(e *domain.Expense, item budgetItem) (string, err
 	}
 	if e.PaidByID != trekUserID(item.payerID()) {
 		return "payer", nil
-	}
-	if !sameMembers(e.ParticipantIDs, item.memberIDs()) {
-		return "split", nil
-	}
-	// A row without a frozen rate was read at whatever was quoted then, so there is no stored rate to differ from.
-	if !sameCurrency(currency, r.baseCurrency) && hasRate(e.ExchangeRate) && hasFrozenRate(item.ExchangeRate) {
-		rate, err := fromTrekRate(item.ExchangeRate)
-		if err != nil {
-			return "", err
-		}
-		if !e.ExchangeRate.Equal(rate) {
-			return "exchange rate", nil
-		}
 	}
 	return "", nil
 }
@@ -625,7 +662,10 @@ func (r *tripRepo) budgetItems(ctx context.Context) ([]budgetItem, error) {
 	return resp.Items, nil
 }
 
+// storedRowOf reads the item from TREK rather than from the cache: what an
+// update may overwrite depends on it, and somebody may just have changed it there.
 func (r *tripRepo) storedRowOf(ctx context.Context, itemID int64) (storedRow, error) {
+	r.budgetCache.invalidate()
 	items, err := r.budgetItems(ctx)
 	if err != nil {
 		return storedRow{}, fmt.Errorf("reading the TREK budget of trip %d to keep the note of item %d: %w", r.tripID, itemID, err)
@@ -770,6 +810,7 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 			Category:       fromTrekCategory(item.Category),
 			Method:         method,
 			PaidByID:       trekUserID(payer),
+			SeveralPayers:  item.severalPayers(),
 			ShoppedAt:      shoppedAt,
 			ParticipantIDs: item.memberIDs(),
 			SplitLocked:    item.splitLocked(),
@@ -874,6 +915,10 @@ func (b budgetItem) payerID() int64 {
 		return payerIDs[0]
 	}
 	return 0
+}
+
+func (b budgetItem) severalPayers() bool {
+	return len(b.payerIDs()) > 1
 }
 
 func (b budgetItem) payerIDs() []int64 {

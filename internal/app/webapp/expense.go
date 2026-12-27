@@ -520,6 +520,8 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 			fail("付款人或分攤的人不在這趟旅行裡")
 		case errors.Is(err, domain.ErrUnsupportedSplit):
 			fail("這筆是每個人各自的金額，金額、付款人和分攤請到 TREK 修改")
+		case errors.Is(err, domain.ErrSeveralPayers):
+			fail("這筆是多人一起付的，金額、幣別和付款人請到 TREK 修改")
 		default:
 			fail("儲存失敗，請稍後再試")
 		}

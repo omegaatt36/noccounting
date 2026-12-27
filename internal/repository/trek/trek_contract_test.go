@@ -131,6 +131,59 @@ func TestTREK(t *testing.T) {
 		}
 	})
 
+	t.Run("an edit leaves what each of several payers paid", func(t *testing.T) {
+		repo, trip := newTrip(t, domain.CurrencyTWD)
+		id := addRawExpense(ctx, t, service, trip, "", 1200.75)
+		annID, bobID := trekID(t, ann), trekID(t, bob)
+		paid := map[string]any{
+			"payers":     []TrekPayer{{UserID: annID, Amount: 800.5}, {UserID: bobID, Amount: 400.25}},
+			"member_ids": []int64{annID, bobID},
+		}
+		if err := service.do(ctx, http.MethodPut, tripPath(trip.ID, budgetPathSuffix+"/"+id), paid, nil); err != nil {
+			t.Fatalf("giving the expense two payers: %v", err)
+		}
+		before := liveRawItem(t, service, trip.ID, id)
+		if payers, _ := fieldOf(t, before, "payers").([]any); len(payers) != 2 || fieldOf(t, before, "total_price") != 1200.75 {
+			t.Fatalf("TREK holds %s, want 1200.75 paid by two", before)
+		}
+
+		stored := liveReadByID(t, repo, id)
+		stored.Name, stored.Category, stored.Method = "居酒屋", domain.CategoryActivities, domain.PaymentMethodCreditCard
+		stored.ShoppedAt = stored.ShoppedAt.AddDate(0, 0, 1)
+		if err := repo.UpdateExpense(ctx, &stored); err != nil {
+			t.Fatalf("UpdateExpense() error = %v", err)
+		}
+		after := liveRawItem(t, service, trip.ID, id)
+		if fieldOf(t, after, "name") != "居酒屋" || fieldOf(t, after, "expense_date") != "2026-12-04" {
+			t.Errorf("after the edit TREK holds %s, want the new name and day", after)
+		}
+		for _, field := range []string{"total_price", "payers", "members"} {
+			if got, want := fieldOf(t, after, field), fieldOf(t, before, field); !reflect.DeepEqual(got, want) {
+				t.Errorf("the edit changed %s from %v to %v", field, want, got)
+			}
+		}
+
+		stored = liveReadByID(t, repo, id)
+		stored.ParticipantIDs = []string{bob}
+		if err := repo.UpdateExpense(ctx, &stored); err != nil {
+			t.Fatalf("UpdateExpense() with new people error = %v", err)
+		}
+		shared := liveRawItem(t, service, trip.ID, id)
+		if members, _ := fieldOf(t, shared, "members").([]any); len(members) != 1 {
+			t.Errorf("members = %v, want only bob", members)
+		}
+		stored.Price = 1500
+		if err := repo.UpdateExpense(ctx, &stored); !errors.Is(err, domain.ErrSeveralPayers) {
+			t.Errorf("UpdateExpense() with a new total error = %v, want ErrSeveralPayers", err)
+		}
+		final := liveRawItem(t, service, trip.ID, id)
+		for _, field := range []string{"total_price", "payers"} {
+			if got, want := fieldOf(t, final, field), fieldOf(t, before, field); !reflect.DeepEqual(got, want) {
+				t.Errorf("new people changed %s from %v to %v", field, want, got)
+			}
+		}
+	})
+
 	t.Run("an amount in TWD is kept to the hundredth, also when the expense is renamed", func(t *testing.T) {
 		repo, trip := newTrip(t, domain.CurrencyTWD)
 		id := addRawExpense(ctx, t, service, trip, "", 897.43)
@@ -346,6 +399,16 @@ func addRawExpense(ctx context.Context, t *testing.T, client *Client, trip domai
 		t.Fatalf("adding an expense: %v", err)
 	}
 	return strconv.FormatInt(resp.Item.ID, 10)
+}
+
+// trekID is a user's id as TREK takes it in a body.
+func trekID(t *testing.T, id string) int64 {
+	t.Helper()
+	parsed, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parsed
 }
 
 func settlementOf(ctx context.Context, t *testing.T, repo *tripRepo) *domain.Settlement {

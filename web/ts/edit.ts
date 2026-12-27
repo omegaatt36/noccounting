@@ -22,15 +22,21 @@ interface EditData {
   category: string;
   method: string;
   paid_by: string;
+  several_payers: boolean;
   participants: string[];
   split_locked: boolean;
   shopped_at: string;
   has_receipt: boolean;
 }
 
-// A payer outside the user mapping has no entry in the picker. This one stands
-// for them, and posts nothing, which keeps them as they are.
+// A payer outside the user mapping has no entry in the picker, and neither have
+// several at once. This one stands for them, and posts nothing, which keeps them
+// as they are.
 const ORIGINAL_PAYER = "original-payer";
+
+function dropOriginalPayer(): void {
+  document.querySelector(`#paid-by-select option[data-role="${ORIGINAL_PAYER}"]`)?.remove();
+}
 
 function setEditMode(editing: boolean): void {
   const title = editing ? "編輯消費" : "新增消費";
@@ -42,21 +48,27 @@ function setEditMode(editing: boolean): void {
   refreshOverview();
 }
 
-// lockSplit keeps the fields that each person's own amount hangs on from being
-// changed. The rate, the payer and the people are not posted either: a payer or
-// a person with no entry on this page would otherwise read as taken off.
-function lockSplit(locked: boolean): void {
-  $("split-lock-note")?.classList.toggle("hidden", !locked);
+// lockFields keeps the fields from being changed that each person's own amount
+// hangs on: what they owe when split is set, what they paid when payers is. The
+// rate, the payer and the people are not posted either while they are locked: a
+// payer or a person with no entry on this page would otherwise read as taken off.
+function lockFields(split: boolean, payers: boolean): void {
+  // An expense that is both says only what the split keeps from being changed,
+  // which includes all that the payers do.
+  $("split-lock-note")?.classList.toggle("hidden", !split);
+  $("payers-lock-note")?.classList.toggle("hidden", split || !payers);
   for (const block of document.querySelectorAll<HTMLElement>("#expense-form [data-split-lock]")) {
-    block.inert = locked;
+    block.inert = split || (payers && block.hasAttribute("data-payers-lock"));
   }
-  for (const field of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
-    '#exchange-rate-input, #paid-by-select, #participants input[name="participants"]',
+  const payer = $("paid-by-select") as HTMLSelectElement | null;
+  if (payer) payer.disabled = split || payers;
+  for (const field of document.querySelectorAll<HTMLInputElement>(
+    '#exchange-rate-input, #participants input[name="participants"]',
   )) {
-    field.disabled = locked;
+    field.disabled = split;
   }
   const label = $("participants-label");
-  if (label) label.textContent = locked ? "分攤的人" : "平分給";
+  if (label) label.textContent = split ? "分攤的人" : "平分給";
 }
 
 // showReceipt loads the expense's receipt photo through the server, which
@@ -145,12 +157,13 @@ function fill(data: EditData): void {
   updateExchangeRateVisibility();
 
   const payer = $("paid-by-select") as HTMLSelectElement | null;
+  dropOriginalPayer();
   if (payer) {
     const known = Array.from(payer.options).some((opt) => opt.value === data.paid_by);
-    if (data.paid_by !== "" && known) {
+    if (data.paid_by !== "" && known && !data.several_payers) {
       payer.value = data.paid_by;
     } else {
-      const original = new Option("原付款人", "");
+      const original = new Option(data.several_payers ? "多人" : "原付款人", "");
       original.dataset.role = ORIGINAL_PAYER;
       payer.add(original, 0);
       payer.value = "";
@@ -167,7 +180,7 @@ function fill(data: EditData): void {
 function enterEdit(ctx: TelegramContext, data: EditData): void {
   lendForm();
   fill(data);
-  lockSplit(data.split_locked);
+  lockFields(data.split_locked, data.several_payers);
   setEditMode(true);
   showReceipt(ctx, data.id, data.has_receipt);
   switchView("form");
@@ -177,13 +190,13 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
   const id = $("expense-id") as HTMLInputElement | null;
   if (id) id.value = "";
   clearFields();
-  lockSplit(false);
+  lockFields(false, false);
   setEditMode(false);
   showReceipt(ctx, "", false);
 
   const rate = $("exchange-rate-input") as HTMLInputElement | null;
   if (rate) rate.value = "";
-  document.querySelector(`#paid-by-select option[data-role="${ORIGINAL_PAYER}"]`)?.remove();
+  dropOriginalPayer();
   resetDayAndPeople();
   await restoreDefaults(updateExchangeRateVisibility);
   // Unless another expense was opened while the defaults were read.

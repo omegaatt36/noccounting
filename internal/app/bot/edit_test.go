@@ -284,6 +284,41 @@ func TestHandleEdit_ALockedSplitOffersNoAmount(t *testing.T) {
 	}
 }
 
+func TestHandleEdit_AnExpensePaidBySeveralOffersNoAmount(t *testing.T) {
+	repo := &spyAccountingRepo{
+		expenses: []domain.Expense{{
+			ID: "exp-1", Name: "居酒屋", Price: 1200, Currency: domain.CurrencyTWD, Category: domain.CategoryFood,
+			Method: domain.PaymentMethodCash, PaidByID: "3", SeveralPayers: true, ShoppedAt: time.Now(),
+		}},
+	}
+	handler := newTestHandler(repo, nil)
+	press := func(data string) *spyContext {
+		t.Helper()
+		c := &spyContext{sender: &tele.User{ID: testTelegramUserID}, callback: &tele.Callback{Data: data}}
+		if err := handler.handleCallback(c); err != nil {
+			t.Fatalf("pressing %s: %v", data, err)
+		}
+		return c
+	}
+
+	opened := press("edit_select|exp-1")
+	if len(opened.sentMsgs) != 1 || !strings.Contains(opened.sentMsgs[0].(string), severalPayersText) {
+		t.Errorf("the edit card = %v, want it to say the amount is locked", opened.sentMsgs)
+	}
+	if markup, ok := opened.sentOpts[0][0].(*tele.ReplyMarkup); !ok || slices.Contains(buttonData(markup), "edit_field|price") {
+		t.Errorf("the edit card's buttons = %+v, want none for the amount", opened.sentOpts)
+	}
+	if pressed := press("edit_field|price"); len(pressed.sentMsgs) != 0 || len(pressed.responded) != 1 || pressed.responded[0].Text != severalPayersText {
+		t.Errorf("pressing the amount answered %+v and sent %v, want only why it is locked", pressed.responded, pressed.sentMsgs)
+	}
+
+	// The others were added in TREK while the edit was open.
+	repo.updateErr = domain.ErrSeveralPayers
+	if refused := press("edit_cat|groceries"); len(refused.sentMsgs) != 1 || refused.sentMsgs[0] != severalPayersText {
+		t.Errorf("a refused edit answered %v, want where to change it", refused.sentMsgs)
+	}
+}
+
 func TestHandleEdit_FieldCategoryAndMethod(t *testing.T) {
 	repo := &spyAccountingRepo{
 		expenses: []domain.Expense{
