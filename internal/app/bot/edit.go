@@ -25,7 +25,7 @@ func amountLock(e *domain.Expense) string {
 	switch {
 	case e.SplitLocked:
 		return splitLockedText
-	case e.SeveralPayers:
+	case e.SeveralPayers():
 		return severalPayersText
 	default:
 		return ""

@@ -78,6 +78,12 @@ An expense that several people paid for, which only TREK can record, keeps what 
 
 Deleting an expense leaves its receipt photo in TREK's files. Only 撤銷 on a card removes both.
 
+## Who paid
+
+When several people paid for an expense, 統計 credits each of them with their part, and 明細 lists the expense under each of them, with what they paid. Parts are shown in whole TWD or JPY and always add up to the amount.
+
+In the CSV export, 付款人 then names all of them, such as `小明、小美`, and the last column, 各自付款, says how much each paid in the expense's currency, such as `小明 800、小美 400`. That column is empty when one person paid.
+
 ## What TREK shows differently
 
 - TREK has no field for the payment method, so it is kept in the expense's note, as `PAYMENT:cash`.

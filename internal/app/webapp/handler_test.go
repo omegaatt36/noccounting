@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func (m *stubAccountingRepo) QueryExpensesWithFilter(_ context.Context, _ domain
 		if filter.Method != nil && exp.Method != *filter.Method {
 			continue
 		}
-		if filter.PaidByID != nil && exp.PaidByID != *filter.PaidByID {
+		if filter.PaidByID != nil && !slices.ContainsFunc(exp.PaidBy(), func(p domain.Payment) bool { return p.UserID == *filter.PaidByID }) {
 			continue
 		}
 		if !isWithinRange(exp.ShoppedAt, filter.DateFrom, filter.DateTo) {

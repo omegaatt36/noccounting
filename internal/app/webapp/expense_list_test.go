@@ -101,7 +101,8 @@ func TestHandleExpenseList_TellsAnEmptyTripFromAnEmptiedList(t *testing.T) {
 func TestHandleExpenseList_RowsCarryWhatTheEditorFillsFormFrom(t *testing.T) {
 	repo := &stubAccountingRepo{expenses: []domain.Expense{{
 		ID: "7", Name: "ramen", Price: 1000, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.215"),
-		Category: domain.CategoryFood, Method: domain.PaymentMethodIcCard, PaidByID: "8", SeveralPayers: true, ParticipantIDs: []string{"3", "8"}, ShoppedAt: day(13),
+		Category: domain.CategoryFood, Method: domain.PaymentMethodIcCard, PaidByID: "8", ParticipantIDs: []string{"3", "8"}, ShoppedAt: day(13),
+		Payments: []domain.Payment{{UserID: "8", Amount: decimal.NewFromInt(600)}, {UserID: "3", Amount: decimal.NewFromInt(400)}},
 	}}}
 	handler, _ := devHandler(t, repo, twoTrips{})
 
@@ -133,5 +134,43 @@ func TestHandleExpenseList_ARateIsOnlyOfferedForAForeignExpense(t *testing.T) {
 
 	if !strings.Contains(body, `"exchange_rate":""`) {
 		t.Errorf("an expense in the trip's own currency has no rate to edit: %s", body)
+	}
+}
+
+// paidByTwo is a ¥1,200 dinner John and Mei both paid for, at 0.25 to the dollar.
+func paidByTwo() domain.Expense {
+	return domain.Expense{
+		ID: "7", Name: "居酒屋", Price: 1200, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.25"),
+		Category: domain.CategoryFood, Method: domain.PaymentMethodCash, PaidByID: "8", ShoppedAt: day(13),
+		Payments: []domain.Payment{{UserID: "8", Amount: decimal.NewFromInt(800)}, {UserID: "42", Amount: decimal.NewFromInt(400)}},
+	}
+}
+
+func TestHandleExpenseList_SaysWhoPaidWhatWhenSeveralDid(t *testing.T) {
+	crowd := paidByTwo()
+	crowd.ID, crowd.Name = "9", "包車"
+	for _, id := range []string{"3", "5"} {
+		crowd.Payments = append(crowd.Payments, domain.Payment{UserID: id, Amount: decimal.NewFromInt(0)})
+	}
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "42", Name: "Mei"}}, expenses: []domain.Expense{paidByTwo(), crowd}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	body := get(t, handler.handleExpenseList, "/partial/expenses?trip_id=3").Body.String()
+
+	for _, want := range []string{"John ¥800、Mei ¥400 · 現金", "4 人一起付 · 現金", "¥1,200 (NT$300)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("list does not contain %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestHandleExpenseList_FindsAnExpenseByEachOfItsPayers(t *testing.T) {
+	repo := &stubAccountingRepo{expenses: append(listedExpenses(), paidByTwo())}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	body := get(t, handler.handleExpenseList, "/partial/expenses?trip_id=3&paid_by=42").Body.String()
+
+	if !strings.Contains(body, "居酒屋") || !strings.Contains(body, "共 1 筆") {
+		t.Errorf("the list for someone who paid a part should hold that expense alone:\n%s", body)
 	}
 }

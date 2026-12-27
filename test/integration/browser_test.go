@@ -223,7 +223,8 @@ func TestBrowserEditsAnExpenseSeveralPeoplePaid(t *testing.T) {
 	app := newBrowserApp(t, appOptions{})
 	stored := domain.Expense{
 		ID: "exp-0", Name: "居酒屋", Price: 1200, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.22"),
-		Category: domain.CategoryFood, Method: domain.PaymentMethodCash, PaidByID: "9", SeveralPayers: true,
+		Category: domain.CategoryFood, Method: domain.PaymentMethodCash, PaidByID: "9",
+		Payments:       []domain.Payment{{UserID: "9", Amount: decimal.NewFromInt(800)}, {UserID: "8", Amount: decimal.NewFromInt(400)}},
 		ParticipantIDs: []string{"8", "9"}, ShoppedAt: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
 	}
 	app.repo.expenses = []domain.Expense{stored}
@@ -232,6 +233,7 @@ func TestBrowserEditsAnExpenseSeveralPeoplePaid(t *testing.T) {
 
 	app.click("#nav-list")
 	app.waitFor("the list", app.visible(`#list-content [data-edit]`))
+	assert.Contains(t, app.text(`document.getElementById("list-content").innerText`), "Bob ¥800、Alice ¥400 · 現金")
 	app.click(`#list-content [data-edit]`)
 	app.waitFor("the note on what is locked", app.visible("#payers-lock-note"))
 	assert.False(t, app.flag(app.visible("#split-lock-note")))

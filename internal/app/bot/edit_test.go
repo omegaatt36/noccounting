@@ -288,7 +288,7 @@ func TestHandleEdit_AnExpensePaidBySeveralOffersNoAmount(t *testing.T) {
 	repo := &spyAccountingRepo{
 		expenses: []domain.Expense{{
 			ID: "exp-1", Name: "居酒屋", Price: 1200, Currency: domain.CurrencyTWD, Category: domain.CategoryFood,
-			Method: domain.PaymentMethodCash, PaidByID: "3", SeveralPayers: true, ShoppedAt: time.Now(),
+			Method: domain.PaymentMethodCash, PaidByID: "3", Payments: []domain.Payment{{UserID: "3", Amount: decimal.NewFromInt(800)}, {UserID: "8", Amount: decimal.NewFromInt(400)}}, ShoppedAt: time.Now(),
 		}},
 	}
 	handler := newTestHandler(repo, nil)

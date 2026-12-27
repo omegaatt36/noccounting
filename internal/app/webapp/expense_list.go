@@ -149,7 +149,7 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 		}
 
 		meta := []string{}
-		if payer := payerNames[exp.PaidByID]; payer != "" {
+		if payer := payersLabel(&exp, payerNames); payer != "" {
 			meta = append(meta, payer)
 		}
 		if exp.Method != "" {
@@ -165,7 +165,7 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 			Category:      string(exp.Category),
 			Method:        string(exp.Method),
 			PaidBy:        telegramIDs[exp.PaidByID],
-			SeveralPayers: exp.SeveralPayers,
+			SeveralPayers: exp.SeveralPayers(),
 			Participants:  exp.ParticipantIDs,
 			SplitLocked:   exp.SplitLocked,
 			ShoppedAt:     exp.ShoppedAt.Format(time.DateOnly),
@@ -187,6 +187,24 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 	}
 	closeDay()
 	return view
+}
+
+// maxPayersNamed is how many payers fit on a row next to what each of them paid.
+const maxPayersNamed = 3
+
+// payersLabel is empty for a payer the trip does not know, and for none.
+func payersLabel(e *domain.Expense, names map[string]string) string {
+	switch {
+	case !e.SeveralPayers():
+		return names[e.PaidByID]
+	case len(e.Payments) > maxPayersNamed:
+		return fmt.Sprintf("%d 人一起付", len(e.Payments))
+	}
+	paid := make([]string, 0, len(e.Payments))
+	for _, payment := range e.Payments {
+		paid = append(paid, payerName(names, payment.UserID)+" "+format.Money(e.Currency, payment.Amount))
+	}
+	return strings.Join(paid, "、")
 }
 
 func sameDay(a, b time.Time) bool {

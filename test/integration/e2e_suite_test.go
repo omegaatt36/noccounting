@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -69,7 +70,7 @@ func (r *inMemoryAccountingRepo) QueryExpensesWithFilter(_ context.Context, _ do
 		if filter.Method != nil && e.Method != *filter.Method {
 			continue
 		}
-		if filter.PaidByID != nil && e.PaidByID != *filter.PaidByID {
+		if filter.PaidByID != nil && !slices.ContainsFunc(e.PaidBy(), func(p domain.Payment) bool { return p.UserID == *filter.PaidByID }) {
 			continue
 		}
 		if filter.DateFrom != nil {

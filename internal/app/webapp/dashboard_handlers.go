@@ -93,6 +93,14 @@ func (h *Handler) payerNames(ctx context.Context, selected domain.Trip) map[stri
 	return names
 }
 
+// payerName falls back to the id for someone names does not have.
+func payerName(names map[string]string, id string) string {
+	if name, ok := names[id]; ok {
+		return name
+	}
+	return id
+}
+
 func (h *Handler) handleDashboardContent(w http.ResponseWriter, r *http.Request) {
 	req, ok := h.openDashboardRequest(w, r)
 	if !ok {
@@ -341,6 +349,22 @@ func csvText(text string) string {
 	return text
 }
 
+// csvPayers are who paid, such as "小明、小美", and, only when several did, how
+// much each paid in the expense's currency, such as "小明 800、小美 400".
+func csvPayers(e *domain.Expense, names map[string]string) (who, paidEach string) {
+	if !e.SeveralPayers() {
+		return payerName(names, e.PaidByID), ""
+	}
+	people := make([]string, 0, len(e.Payments))
+	amounts := make([]string, 0, len(e.Payments))
+	for _, payment := range e.Payments {
+		name := payerName(names, payment.UserID)
+		people = append(people, name)
+		amounts = append(amounts, name+" "+payment.Amount.String())
+	}
+	return strings.Join(people, "、"), strings.Join(amounts, "、")
+}
+
 func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	req, ok := h.openDashboardRequest(w, r)
 	if !ok {
@@ -373,7 +397,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	csvWriter := csv.NewWriter(w)
 	defer csvWriter.Flush()
 
-	// Write header row; the last column is in the trip's own currency
+	// New columns go last, for whoever reads these by position.
 	headerRow := []string{
 		"日期",
 		"品名",
@@ -383,6 +407,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		"付款方式",
 		"付款人",
 		fmt.Sprintf("金額（%s）", req.trip.Currency),
+		"各自付款",
 	}
 	if err := csvWriter.Write(headerRow); err != nil {
 		slog.ErrorContext(r.Context(), "Failed to write CSV header", "error", err)
@@ -391,10 +416,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, expense := range expenses {
-		payer := expense.PaidByID
-		if nickname, ok := payerNames[expense.PaidByID]; ok {
-			payer = nickname
-		}
+		payer, paidEach := csvPayers(&expense, payerNames)
 
 		row := []string{
 			expense.ShoppedAt.Format("2006-01-02"),
@@ -405,6 +427,7 @@ func (h *Handler) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 			format.PaymentLabel(expense.Method),
 			csvText(payer),
 			expense.TotalInBase(req.trip.Currency).Round(0).String(),
+			csvText(paidEach),
 		}
 		if err := csvWriter.Write(row); err != nil {
 			slog.ErrorContext(r.Context(), "Failed to write CSV row", "error", err)

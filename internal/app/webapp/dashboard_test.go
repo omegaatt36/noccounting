@@ -548,3 +548,29 @@ func TestAggregateDashboard_PayersWithTheSameNameStayApart(t *testing.T) {
 		t.Fatalf("payers = %+v, want two people told apart by id", payers)
 	}
 }
+
+func TestAggregateDashboard_CreditsEachOfSeveralPayersWithWhatTheyPaid(t *testing.T) {
+	expenses := []domain.Expense{
+		{Price: 300, Currency: domain.CurrencyTWD, PaidByID: "42"},
+		paidByTwo(),
+	}
+	names := map[string]string{"8": "John", "42": "Mei"}
+
+	got := aggregateDashboard(expenses, names, domain.CurrencyTWD)
+
+	// Mei's 300 and a quarter of ¥400; John's quarter of ¥800.
+	want := []struct{ id, amount string }{{"42", "400"}, {"8", "200"}}
+	if len(got.ByPayer) != len(want) {
+		t.Fatalf("payers = %+v, want %v", got.ByPayer, want)
+	}
+	sum := decimal.Zero
+	for i, payer := range got.ByPayer {
+		if payer.ID != want[i].id || !payer.Amount.Equal(decimal.RequireFromString(want[i].amount)) {
+			t.Errorf("payer %d = %+v, want %v", i, payer, want[i])
+		}
+		sum = sum.Add(payer.Amount)
+	}
+	if !sum.Equal(got.GrandTotal) || !got.GrandTotal.Equal(decimal.NewFromInt(600)) {
+		t.Errorf("the payers add up to %s of a total of %s, want 600 for both", sum, got.GrandTotal)
+	}
+}

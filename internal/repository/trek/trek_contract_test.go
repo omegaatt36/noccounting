@@ -148,6 +148,13 @@ func TestTREK(t *testing.T) {
 		}
 
 		stored := liveReadByID(t, repo, id)
+		var payments []string
+		for _, payment := range stored.Payments {
+			payments = append(payments, payment.UserID+":"+payment.Amount.String())
+		}
+		if want := []string{ann + ":801", bob + ":400"}; !slices.Equal(payments, want) {
+			t.Errorf("payments = %v, want %v, which add up to 1201", payments, want)
+		}
 		stored.Name, stored.Category, stored.Method = "居酒屋", domain.CategoryActivities, domain.PaymentMethodCreditCard
 		stored.ShoppedAt = stored.ShoppedAt.AddDate(0, 0, 1)
 		if err := repo.UpdateExpense(ctx, &stored); err != nil {
