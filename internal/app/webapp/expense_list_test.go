@@ -101,7 +101,7 @@ func TestHandleExpenseList_TellsAnEmptyTripFromAnEmptiedList(t *testing.T) {
 func TestHandleExpenseList_RowsCarryWhatTheEditorFillsFormFrom(t *testing.T) {
 	repo := &stubAccountingRepo{expenses: []domain.Expense{{
 		ID: "7", Name: "ramen", Price: 1000, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.215"),
-		Category: domain.CategoryFood, Method: domain.PaymentMethodIcCard, PaidByID: "8", ParticipantIDs: []string{"3", "8"}, ShoppedAt: day(13),
+		Category: domain.CategoryFood, Method: domain.PaymentMethodIcCard, PaidByID: "8", SeveralPayers: true, ParticipantIDs: []string{"3", "8"}, ShoppedAt: day(13),
 	}}}
 	handler, _ := devHandler(t, repo, twoTrips{})
 
@@ -112,7 +112,7 @@ func TestHandleExpenseList_RowsCarryWhatTheEditorFillsFormFrom(t *testing.T) {
 	for _, want := range []string{
 		`"id":"7"`, `"price":1000`, `"currency":"JPY"`, `"exchange_rate":"0.215"`,
 		`"category":"food"`, `"method":"ic_card"`,
-		`"paid_by":"123456789"`,
+		`"paid_by":"123456789"`, `"several_payers":true`,
 		`"participants":["3","8"]`, `"shopped_at":"2026-10-13"`,
 		"¥1,000 (NT$215)",
 	} {

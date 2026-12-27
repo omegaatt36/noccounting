@@ -9,6 +9,9 @@ var ErrNotOnTrip = errors.New("not a member of the trip")
 
 var ErrUnsupportedSplit = errors.New("custom split edits are not supported")
 
+// ErrSeveralPayers: the edit would need a new amount for each of the people who paid.
+var ErrSeveralPayers = errors.New("several people paid, and how much each did can only be changed in the backend")
+
 var ErrExpenseNotFound = errors.New("expense not found")
 
 var ErrUnsupportedCurrency = errors.New("unsupported currency")

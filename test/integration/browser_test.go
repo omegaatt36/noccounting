@@ -219,6 +219,40 @@ func TestBrowserEditsALockedSplit(t *testing.T) {
 	app.requireNoProblems()
 }
 
+func TestBrowserEditsAnExpenseSeveralPeoplePaid(t *testing.T) {
+	app := newBrowserApp(t, appOptions{})
+	stored := domain.Expense{
+		ID: "exp-0", Name: "居酒屋", Price: 1200, Currency: domain.CurrencyJPY, ExchangeRate: decimal.RequireFromString("0.22"),
+		Category: domain.CategoryFood, Method: domain.PaymentMethodCash, PaidByID: "9", SeveralPayers: true,
+		ParticipantIDs: []string{"8", "9"}, ShoppedAt: time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC),
+	}
+	app.repo.expenses = []domain.Expense{stored}
+	app.open()
+	app.waitReady()
+
+	app.click("#nav-list")
+	app.waitFor("the list", app.visible(`#list-content [data-edit]`))
+	app.click(`#list-content [data-edit]`)
+	app.waitFor("the note on what is locked", app.visible("#payers-lock-note"))
+	assert.False(t, app.flag(app.visible("#split-lock-note")))
+	assert.Contains(t, app.text(`document.getElementById("details-summary").textContent`), "多人 付")
+	app.click("#details-toggle")
+	app.waitFor("the details", app.visible("#paid-by-select"))
+	assert.True(t, app.flag(`["#price", "#currency-tabs", "#paid-by-select"].every((id) => document.querySelector(id).closest("[inert]"))`))
+	assert.False(t, app.flag(`["#name", "#category-tabs", "#method-tabs", "#date-input", "#exchange-rate-input", "#participants"].some((id) => document.querySelector(id).closest("[inert]"))`))
+
+	app.run(chromedp.SetValue(chromedp.CSS("#name"), "二次會"))
+	app.click("#submit-btn")
+	app.waitFor("the list", app.visible("#view-list"))
+
+	want := stored
+	want.Name = "二次會"
+	assert.Equal(t, want, app.expenseAt(0), "everything but the name is as stored")
+	assert.False(t, app.flag(`!!document.querySelector("#expense-form [inert], #expense-form #paid-by-select:disabled, #paid-by-select option[data-role]")`), "a new expense has every field and only real payers again")
+	assert.False(t, app.flag(app.visible("#payers-lock-note")))
+	app.requireNoProblems()
+}
+
 func toastSaying(text string) string {
 	return fmt.Sprintf(`[...document.querySelectorAll("[data-slot=toast]")].some((el) => el.textContent.includes(%q))`, text)
 }

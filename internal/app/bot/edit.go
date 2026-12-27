@@ -15,7 +15,22 @@ import (
 	"github.com/omegaatt36/noccounting/internal/service/expense"
 )
 
-const splitLockedText = "這筆是每個人各自的金額，金額請到 TREK 修改"
+const (
+	splitLockedText   = "這筆是每個人各自的金額，金額請到 TREK 修改"
+	severalPayersText = "這筆是多人一起付的，金額請到 TREK 修改"
+)
+
+// amountLock says why an expense's amount cannot be changed here, empty when it can.
+func amountLock(e *domain.Expense) string {
+	switch {
+	case e.SplitLocked:
+		return splitLockedText
+	case e.SeveralPayers:
+		return severalPayersText
+	default:
+		return ""
+	}
+}
 
 func (h *Handler) handleEdit(c tele.Context) error {
 	current, ok := h.currentTrip(c)
@@ -91,8 +106,8 @@ func (h *Handler) handleEditSelectCallback(c tele.Context, data string) error {
 	keyboard := &tele.ReplyMarkup{}
 	first := keyboard.Row(keyboard.Data("📝 名稱", "edit_field", "name"))
 	locked := ""
-	if targetExpense.SplitLocked {
-		locked = "\n\n🔒 " + splitLockedText
+	if lock := amountLock(targetExpense); lock != "" {
+		locked = "\n\n🔒 " + lock
 	} else {
 		first = append(first, keyboard.Data("💰 金額", "edit_field", "price"))
 	}
@@ -154,8 +169,8 @@ func (h *Handler) handleEditFieldCallback(c tele.Context, state *ConversationSta
 		return c.Respond(&tele.CallbackResponse{Text: "會話已過期，請重新開始"})
 	}
 
-	if field == "price" && state.EditingExpense.SplitLocked {
-		return c.Respond(&tele.CallbackResponse{Text: splitLockedText})
+	if lock := amountLock(state.EditingExpense); field == "price" && lock != "" {
+		return c.Respond(&tele.CallbackResponse{Text: lock})
 	}
 
 	state.EditField = field
@@ -250,6 +265,9 @@ func (h *Handler) saveEdit(c tele.Context, state *ConversationState, failure str
 	if err := h.expenseService.UpdateExpense(ctx, state.Trip, exp); err != nil {
 		if errors.Is(err, domain.ErrUnsupportedSplit) {
 			return c.Send(splitLockedText)
+		}
+		if errors.Is(err, domain.ErrSeveralPayers) {
+			return c.Send(severalPayersText)
 		}
 		slog.Error("Failed to update expense", "error", err)
 		if c.Callback() != nil {

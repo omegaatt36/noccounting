@@ -1059,30 +1059,6 @@ func withExpense(change func(*domain.Expense)) *domain.Expense {
 	return expense
 }
 
-func TestUpdateExpense_NamesWhenItCollapsesASplit(t *testing.T) {
-	warnings := captureWarnings(t)
-	stub := newCreateStub(t)
-	stub.listing = listingOf(t, map[string]any{
-		"id": 42, "note": "PAYMENT:cash",
-		"payers": []any{
-			map[string]any{"user_id": 8, "amount": 800},
-			map[string]any{"user_id": 9, "amount": 400},
-		},
-	})
-	repo := stub.repo(t, domain.CurrencyTWD, nil)
-
-	if err := repo.UpdateExpense(context.Background(), edited(func(e *domain.Expense) { e.Price = 1200 })); err != nil {
-		t.Fatalf("UpdateExpense() error = %v", err)
-	}
-
-	for line := range strings.SplitSeq(warnings.String(), "\n") {
-		if strings.Contains(line, "several users") {
-			return
-		}
-	}
-	t.Errorf("no warning named the collapsed split; the log says:\n%s", warnings.String())
-}
-
 func budgetListing(items ...string) string {
 	return `{"items":[` + strings.Join(items, ",") + `]}`
 }
@@ -1818,16 +1794,16 @@ func TestQueryAndUpdate_SharesCachedBudgetListingAndInvalidatesAfterWrite(t *tes
 	if err := repo.UpdateExpense(context.Background(), edited(func(e *domain.Expense) { e.Name = "沾麵" })); err != nil {
 		t.Fatalf("UpdateExpense() error = %v", err)
 	}
-	if reads := stub.budgetReads(); len(reads) != 1 {
-		t.Fatalf("budget reads during UpdateExpense = %d, want 1 (storedRowOf reuses cached listing)", len(reads))
+	if reads := stub.budgetReads(); len(reads) != 2 {
+		t.Fatalf("budget reads during UpdateExpense = %d, want 2 (it reads the row it writes over again)", len(reads))
 	}
 
 	expenses, err := repo.QueryExpenses(context.Background())
 	if err != nil {
 		t.Fatalf("QueryExpenses() after update error = %v", err)
 	}
-	if reads := stub.budgetReads(); len(reads) != 2 {
-		t.Fatalf("budget reads after write = %d, want 2 (write invalidated cache)", len(reads))
+	if reads := stub.budgetReads(); len(reads) != 3 {
+		t.Fatalf("budget reads after write = %d, want 3 (write invalidated cache)", len(reads))
 	}
 	if got := oneExpense(t, expenses).Name; got != "沾麵" {
 		t.Errorf("updated name = %q, want 沾麵", got)
@@ -2011,7 +1987,6 @@ func TestUpdateExpense_RefusesAPayerWhoIsNotOnTheTrip(t *testing.T) {
 	stub.listing = listingOf(t, map[string]any{"id": 42, "note": "PAYMENT:cash"})
 	repo := stub.repo(t, domain.CurrencyTWD, nil)
 	expense := edited(func(e *domain.Expense) { e.PaidByID = "42" })
-	readsBefore := len(stub.budgetReads())
 
 	err := repo.UpdateExpense(context.Background(), expense)
 	if !errors.Is(err, trek.ErrPayerNotOnTrip) {
@@ -2019,9 +1994,6 @@ func TestUpdateExpense_RefusesAPayerWhoIsNotOnTheTrip(t *testing.T) {
 	}
 	if writes := len(stub.updates()) + len(stub.deletes()); writes != 0 {
 		t.Errorf("an off-trip payer was written anyway: %v", stub.paths())
-	}
-	if reads := len(stub.budgetReads()); reads != readsBefore {
-		t.Errorf("the note was read %d time(s) before the write was refused", reads-readsBefore)
 	}
 }
 

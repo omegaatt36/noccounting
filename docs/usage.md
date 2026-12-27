@@ -74,7 +74,7 @@ The Mini App can change the name, amount, currency, rate, category, payment meth
 
 An expense split by person is locked: its name, category, payment method and (in the Mini App) day can be changed here, and its amounts only in TREK. When one person has every line, it is not locked.
 
-An expense that several people paid for, which only TREK can record, should be edited in TREK. Saved from here, it becomes paid in full by the first of them.
+An expense that several people paid for, which only TREK can record, keeps what each of them paid. Its amount, currency and payer can be changed only in TREK, and everything else here as usual.
 
 Deleting an expense leaves its receipt photo in TREK's files. Only 撤銷 on a card removes both.
 

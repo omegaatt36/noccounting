@@ -97,6 +97,28 @@ func TestHandleUpdateExpense_ALockedSplitKeepsWhatTheFormDoesNotPost(t *testing.
 	}
 }
 
+func TestHandleUpdateExpense_SeveralPayersStayMarkedWhileTheRestChanges(t *testing.T) {
+	stored := storedExpense()
+	stored.SeveralPayers = true
+	repo := &stubAccountingRepo{expenses: []domain.Expense{stored}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	form := expenseForm(map[string]string{"expense_id": "7", "name": "izakaya", "price": "1000", "currency": "JPY", "exchange_rate": "0.22"})
+	form["participants"] = []string{"8"}
+	put(t, handler.handleUpdateExpense, "/api/expense", form)
+
+	if len(repo.updated) != 1 {
+		t.Fatalf("updates = %d, want 1", len(repo.updated))
+	}
+	got := repo.updated[0]
+	if got.Name != "izakaya" || got.ExchangeRate.String() != "0.22" || !slices.Equal(got.ParticipantIDs, []string{"8"}) {
+		t.Errorf("updated = %+v, want the form's name, rate and people", got)
+	}
+	if !got.SeveralPayers || got.PaidByID != "3" || got.Price != 1000 {
+		t.Errorf("updated = %+v, want the payers and the amount as stored", got)
+	}
+}
+
 func TestHandleUpdateExpense_ALockedSplitPassesOnWhatIsPosted(t *testing.T) {
 	stored := storedExpense()
 	stored.SplitLocked = true
@@ -126,6 +148,7 @@ func TestHandleUpdateExpense_SaysWhyItFailed(t *testing.T) {
 		{"an expense deleted meanwhile", &stubAccountingRepo{}, expenseForm(map[string]string{"expense_id": "7"}), "找不到這筆消費"},
 		{"no expense named", &stubAccountingRepo{expenses: []domain.Expense{storedExpense()}}, expenseForm(nil), "找不到這筆消費"},
 		{"a custom split", &stubAccountingRepo{expenses: []domain.Expense{storedExpense()}, updateErr: domain.ErrUnsupportedSplit}, expenseForm(map[string]string{"expense_id": "7"}), "請到 TREK 修改"},
+		{"several payers", &stubAccountingRepo{expenses: []domain.Expense{storedExpense()}, updateErr: domain.ErrSeveralPayers}, expenseForm(map[string]string{"expense_id": "7"}), "多人一起付"},
 		{"someone off the trip", &stubAccountingRepo{expenses: []domain.Expense{storedExpense()}, updateErr: domain.ErrNotOnTrip}, expenseForm(map[string]string{"expense_id": "7"}), "不在這趟旅行"},
 		{"a bad amount", &stubAccountingRepo{expenses: []domain.Expense{storedExpense()}}, expenseForm(map[string]string{"expense_id": "7", "price": "-3"}), "請輸入有效金額"},
 	}

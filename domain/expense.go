@@ -26,6 +26,10 @@ type Expense struct {
 	Category     Category
 	Method       PaymentMethod
 	PaidByID     string // empty means no payer
+	// SeveralPayers marks an expense more than one person paid for, PaidByID
+	// being only the first. Its amount, currency and payer cannot change, since
+	// noccounting does not know how much of it each of them paid.
+	SeveralPayers bool
 	// Empty participants default to everyone on the trip, shared equally.
 	ParticipantIDs []string
 	// SplitLocked marks an expense several people owe amounts of their own on.

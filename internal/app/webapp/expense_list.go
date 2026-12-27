@@ -27,11 +27,12 @@ type expenseEdit struct {
 	Method       string `json:"method"`
 	// PaidBy is the Telegram id the payer picker knows the payer by, empty for a
 	// payer outside the user mapping, whom the form then leaves as they are.
-	PaidBy       string   `json:"paid_by"`
-	Participants []string `json:"participants"`
-	SplitLocked  bool     `json:"split_locked"`
-	ShoppedAt    string   `json:"shopped_at"`
-	HasReceipt   bool     `json:"has_receipt"`
+	PaidBy        string   `json:"paid_by"`
+	SeveralPayers bool     `json:"several_payers"`
+	Participants  []string `json:"participants"`
+	SplitLocked   bool     `json:"split_locked"`
+	ShoppedAt     string   `json:"shopped_at"`
+	HasReceipt    bool     `json:"has_receipt"`
 }
 
 var weekdays = [...]string{"日", "一", "二", "三", "四", "五", "六"}
@@ -156,18 +157,19 @@ func (h *Handler) expenseListView(expenses []domain.Expense, base domain.Currenc
 		}
 
 		edit, err := json.Marshal(expenseEdit{
-			ID:           exp.ID,
-			Name:         exp.Name,
-			Price:        exp.Price,
-			Currency:     exp.Currency.String(),
-			ExchangeRate: rate,
-			Category:     string(exp.Category),
-			Method:       string(exp.Method),
-			PaidBy:       telegramIDs[exp.PaidByID],
-			Participants: exp.ParticipantIDs,
-			SplitLocked:  exp.SplitLocked,
-			ShoppedAt:    exp.ShoppedAt.Format(time.DateOnly),
-			HasReceipt:   exp.ReceiptURL != "",
+			ID:            exp.ID,
+			Name:          exp.Name,
+			Price:         exp.Price,
+			Currency:      exp.Currency.String(),
+			ExchangeRate:  rate,
+			Category:      string(exp.Category),
+			Method:        string(exp.Method),
+			PaidBy:        telegramIDs[exp.PaidByID],
+			SeveralPayers: exp.SeveralPayers,
+			Participants:  exp.ParticipantIDs,
+			SplitLocked:   exp.SplitLocked,
+			ShoppedAt:     exp.ShoppedAt.Format(time.DateOnly),
+			HasReceipt:    exp.ReceiptURL != "",
 		})
 		if err != nil {
 			slog.Error("Failed to encode an expense for editing", "error", err, "id", exp.ID)
