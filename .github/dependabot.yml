@@ -29,3 +29,17 @@ updates:
     groups:
       docker-minor-patch:
         update-types: [minor, patch]
+
+  # The TREK that TestTREK runs against. The TREK in use updates itself, so this
+  # looks every day (`daily` leaves out weekends) and skips the three days that
+  # Dependabot otherwise lets a release age.
+  - package-ecosystem: docker
+    directory: /internal/repository/trek/testdata
+    schedule:
+      interval: cron
+      cronjob: "0 8 * * *"
+      timezone: Asia/Taipei
+    cooldown:
+      exclude: [mauriceboe/trek]
+    commit-message:
+      prefix: "chore(deps)"

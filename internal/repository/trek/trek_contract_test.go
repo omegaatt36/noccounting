@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
@@ -20,9 +21,6 @@ import (
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
-
-// The version noccounting is used with; raise it before upgrading TREK.
-const trekImage = "mauriceboe/trek:5.3.0"
 
 const (
 	trekAdminEmail    = "admin@example.com"
@@ -242,6 +240,20 @@ func TestTREK(t *testing.T) {
 	})
 }
 
+// trekImage is the image that testdata/Dockerfile names.
+func trekImage(t *testing.T) string {
+	t.Helper()
+	dockerfile, err := os.ReadFile("testdata/Dockerfile")
+	if err != nil {
+		t.Fatalf("finding the TREK to test against: %v", err)
+	}
+	from := regexp.MustCompile(`(?m)^FROM (\S+)$`).FindSubmatch(dockerfile)
+	if from == nil {
+		t.Fatalf("testdata/Dockerfile names no image to test against:\n%s", dockerfile)
+	}
+	return string(from[1])
+}
+
 // startTREK runs a TREK that is gone when the test ends, and returns its URL.
 func startTREK(t *testing.T) string {
 	t.Helper()
@@ -253,7 +265,7 @@ func startTREK(t *testing.T) string {
 		testcontainers.SkipIfProviderIsNotHealthy(t)
 	}
 
-	container, err := testcontainers.Run(t.Context(), trekImage,
+	container, err := testcontainers.Run(t.Context(), trekImage(t),
 		testcontainers.WithEnv(map[string]string{
 			"ADMIN_EMAIL":         trekAdminEmail,
 			"ADMIN_PASSWORD":      trekAdminPassword,
