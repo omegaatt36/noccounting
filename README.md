@@ -16,7 +16,7 @@ What is left out here is done in TREK, on the same expenses. [The table below](#
 
 ## Quick start
 
-You need a TREK instance (CI tests against 5.3.0), a bot token from [@BotFather](https://t.me/BotFather), and a TREK account for the bot alone: no two-factor sign-in, and not a person's own.
+You need a TREK instance (CI tests against [the version named here](internal/repository/trek/testdata/Dockerfile)), a bot token from [@BotFather](https://t.me/BotFather), and a TREK account for the bot alone: no two-factor sign-in, and not a person's own.
 
 1. Copy [`.env.example`](.env.example) to `.env` and fill it in. `USER_MAPPING` says who may use the bot; without it nobody can.
 2. Run the image (amd64 or arm64):
