@@ -140,14 +140,15 @@ Requires Go 1.27+, [`task`](https://taskfile.dev), [`go-enum`](https://github.co
 task generate  # templ, TypeScript and CSS output, none of it checked in; needed before the rest
 task run       # run it with .env
 task build     # generate, then build bin/noccounting
-task test      # unit tests, plus browser end-to-end tests that need Chrome (skipped without it)
+task test      # unit tests, plus what needs Chrome (browser end-to-end) or Docker (a real TREK), skipped without it
 task e2e       # the browser tests alone
+task trek      # the tests against a real TREK alone
 task lint
 task mutate -- internal/service/expense/service.go  # break a file in small ways and list what no test notices
 node --experimental-vm-modules --test web/ts/*.test.mjs  # the Mini App's own tests, after task generate
 ```
 
-CI also runs the TREK client against a real TREK; the `trek` job in [`test.yaml`](.github/workflows/test.yaml) shows how. Point it only at a throwaway instance, since it leaves people and trips behind.
+The tests against a real TREK start one in Docker with [testcontainers](https://golang.testcontainers.org/) and remove it afterwards; the first run downloads its image. `go test -short ./...` leaves them out. In CI, a missing Chrome or Docker fails the tests instead of skipping them.
 
 The Mini App is served under a strict Content-Security-Policy: no inline scripts, and only `telegram.org`'s SDK from outside. htmx is vendored in `static/` (`task htmx` re-downloads it) rather than loaded from a CDN. The page follows Telegram's light or dark theme.
 

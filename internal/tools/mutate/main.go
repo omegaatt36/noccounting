@@ -107,7 +107,8 @@ func run(ctx context.Context, path, tests string, workers int) error {
 }
 
 // testsNotice reports whether any package's tests fail with src as the file at
-// path. Tests that hang, as a changed loop can make them, count as failing.
+// path. Tests that hang, as a changed loop can make them, count as failing. Those
+// that -short leaves out are too slow to repeat for every change.
 func testsNotice(ctx context.Context, path string, src []byte, packages []string) (noticed bool, output string, err error) {
 	dir, err := os.MkdirTemp("", "mutate")
 	if err != nil {
@@ -129,7 +130,7 @@ func testsNotice(ctx context.Context, path string, src []byte, packages []string
 	}
 
 	for _, pkg := range packages {
-		out, err := exec.CommandContext(ctx, "go", "test", "-overlay", overlay, "-failfast", "-vet=off", "-timeout=60s", pkg).CombinedOutput()
+		out, err := exec.CommandContext(ctx, "go", "test", "-short", "-overlay", overlay, "-failfast", "-vet=off", "-timeout=60s", pkg).CombinedOutput()
 		var failed *exec.ExitError
 		switch {
 		case errors.As(err, &failed):

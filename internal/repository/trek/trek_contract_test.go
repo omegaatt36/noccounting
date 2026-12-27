@@ -14,25 +14,30 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/omegaatt36/noccounting/domain"
 	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
+// The version noccounting is used with; raise it before upgrading TREK.
+const trekImage = "mauriceboe/trek:5.3.0"
+
+const (
+	trekAdminEmail    = "admin@example.com"
+	trekAdminPassword = "Throwaway-7431!"
+)
+
 // TestTREK checks what the other tests' stand-ins take for granted against a
-// TREK that was just started, with nobody but its admin in it. CI does that; to
-// run it by hand, see the trek job in .github/workflows/test.yaml. Never point
-// it at a TREK in use: it adds people and trips and leaves them there.
+// real TREK, started for it with nobody but its admin in it.
 func TestTREK(t *testing.T) {
-	url := os.Getenv("TREK_TEST_URL")
-	if url == "" {
-		t.Skip("TREK_TEST_URL, TREK_TEST_EMAIL and TREK_TEST_PASSWORD name a throwaway TREK to run this against")
-	}
+	url := startTREK(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 
 	// TREK takes ten logins in a quarter of an hour, so every test shares these two.
-	service := NewClient(Config{BaseURL: url, Email: os.Getenv("TREK_TEST_EMAIL"), Password: os.Getenv("TREK_TEST_PASSWORD")})
+	service := NewClient(Config{BaseURL: url, Email: trekAdminEmail, Password: trekAdminPassword})
 	// Not started, as when TREK did not answer while noccounting was starting.
 	if _, err := service.ListTrips(ctx); err != nil {
 		t.Fatalf("the first request did not sign in: %v", err)
@@ -235,6 +240,41 @@ func TestTREK(t *testing.T) {
 			t.Errorf("TrashFile() = %t, %v, want the photo in the trash", trashed, err)
 		}
 	})
+}
+
+// startTREK runs a TREK that is gone when the test ends, and returns its URL.
+func startTREK(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("starting TREK takes too long for -short")
+	}
+	// CI has Docker; a missing one there is a broken runner, not a reason to skip.
+	if os.Getenv("CI") == "" {
+		testcontainers.SkipIfProviderIsNotHealthy(t)
+	}
+
+	container, err := testcontainers.Run(t.Context(), trekImage,
+		testcontainers.WithEnv(map[string]string{
+			"ADMIN_EMAIL":         trekAdminEmail,
+			"ADMIN_PASSWORD":      trekAdminPassword,
+			"TREK_PLACES_ENABLED": "false",
+			"TREK_SERVICES":       "off",
+			// As behind an ingress, where noccounting asks the service directly.
+			"FORCE_HTTPS": "true",
+		}),
+		testcontainers.WithExposedPorts("3000/tcp"),
+		testcontainers.WithWaitStrategyAndDeadline(2*time.Minute, wait.ForHTTP("/api/health").WithPort("3000/tcp")),
+	)
+	// Before looking at err: a TREK that never became healthy is still running.
+	testcontainers.CleanupContainer(t, container)
+	if err != nil {
+		t.Fatalf("starting TREK: %v", err)
+	}
+	url, err := container.PortEndpoint(t.Context(), "3000/tcp", "http")
+	if err != nil {
+		t.Fatalf("finding TREK's address: %v", err)
+	}
+	return url
 }
 
 // addTREKUser makes name an account and returns its id as noccounting writes it.
