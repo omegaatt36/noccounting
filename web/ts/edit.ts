@@ -171,8 +171,9 @@ function fill(data: EditData): void {
   }
 
   const chosen = new Set(data.participants);
+  $("unshared-note")?.classList.toggle("hidden", chosen.size > 0);
   for (const box of document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]')) {
-    box.checked = chosen.size === 0 || chosen.has(box.value);
+    box.checked = chosen.has(box.value);
   }
   setDate(data.shopped_at);
 }
@@ -191,6 +192,7 @@ async function leaveEdit(ctx: TelegramContext): Promise<void> {
   if (id) id.value = "";
   clearFields();
   lockFields(false, false);
+  $("unshared-note")?.classList.add("hidden");
   setEditMode(false);
   showReceipt(ctx, "", false);
 

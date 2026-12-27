@@ -19,6 +19,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/omegaatt36/noccounting/domain"
+	"github.com/omegaatt36/noccounting/internal/service/expense"
 	"github.com/omegaatt36/noccounting/internal/util/idempotency"
 )
 
@@ -188,6 +189,54 @@ func TestTREK(t *testing.T) {
 			if got, want := fieldOf(t, final, field), fieldOf(t, before, field); !reflect.DeepEqual(got, want) {
 				t.Errorf("new people changed %s from %v to %v", field, want, got)
 			}
+		}
+	})
+
+	t.Run("an edit leaves an expense nobody shares out of the settlement", func(t *testing.T) {
+		repo, trip := newTrip(t, domain.CurrencyTWD)
+		id := addRawExpense(ctx, t, service, trip, "", 1200)
+		paid := map[string]any{"payers": []TrekPayer{{UserID: trekID(t, ann), Amount: 1200}}, "persons": 3}
+		if err := service.do(ctx, http.MethodPut, tripPath(trip.ID, budgetPathSuffix+"/"+id), paid, nil); err != nil {
+			t.Fatalf("giving the expense a payer: %v", err)
+		}
+		before := liveRawItem(t, service, trip.ID, id)
+		if fieldOf(t, before, "persons") != 3.0 {
+			t.Fatalf("TREK holds %s, want it planned for 3", before)
+		}
+
+		// Through the service, which gives a new expense everyone on the trip.
+		expenses := expense.NewService(NewRepo(service, nil), nil, nil)
+		stored, err := expenses.GetExpense(ctx, trip, id)
+		if err != nil {
+			t.Fatalf("GetExpense() error = %v", err)
+		}
+		if len(stored.ParticipantIDs) != 0 {
+			t.Fatalf("read as shared by %v, want nobody", stored.ParticipantIDs)
+		}
+		stored.Name = "機場接送"
+		if err := expenses.UpdateExpense(ctx, trip, stored); err != nil {
+			t.Fatalf("UpdateExpense() error = %v", err)
+		}
+		after := liveRawItem(t, service, trip.ID, id)
+		if fieldOf(t, after, "name") != "機場接送" {
+			t.Errorf("after the edit TREK holds %s, want the new name", after)
+		}
+		for _, field := range []string{"total_price", "payers", "members", "persons"} {
+			if got, want := fieldOf(t, after, field), fieldOf(t, before, field); !reflect.DeepEqual(got, want) {
+				t.Errorf("the edit changed %s from %v to %v", field, want, got)
+			}
+		}
+		if owed := settlementOf(ctx, t, repo).Transfers; len(owed) != 0 {
+			t.Errorf("transfers = %+v, want none", owed)
+		}
+
+		stored.ParticipantIDs = []string{ann, bob}
+		if err := expenses.UpdateExpense(ctx, trip, stored); err != nil {
+			t.Fatalf("UpdateExpense() with people error = %v", err)
+		}
+		owed := settlementOf(ctx, t, repo).Transfers
+		if len(owed) != 1 || owed[0].FromID != bob || !owed[0].Amount.Equal(decimal.NewFromInt(600)) {
+			t.Errorf("transfers = %+v, want bob to pay ann 600", owed)
 		}
 	})
 

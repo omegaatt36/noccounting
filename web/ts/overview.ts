@@ -19,14 +19,17 @@ export interface DetailParts {
   people: string[] | null;
   // ownAmounts says each person owes an amount of their own instead of an equal part.
   ownAmounts?: boolean;
+  // unshared says that nobody ticked is how the expense is stored.
+  unshared?: boolean;
 }
 
 // detailsSummary is the folded details in one line, such as
 // 💵 現金・小明 付・今天・小明、小美 平分.
-export function detailsSummary({ category, method, payer, date, people, ownAmounts = false }: DetailParts): string {
+export function detailsSummary({ category, method, payer, date, people, ownAmounts = false, unshared = false }: DetailParts): string {
   const share = ownAmounts ? "各自金額" : "平分";
   const parts = [category, method, payer && `${payer} 付`, date];
-  if (people?.length === 1) parts.push(`只算 ${people[0]}`);
+  if (people?.length === 0 && unshared) parts.push("沒有人分攤");
+  else if (people?.length === 1) parts.push(`只算 ${people[0]}`);
   else if (people && people.length > 3) parts.push(`${people.length} 人${share}`);
   else if (people && people.length > 1) parts.push(`${people.join("、")} ${share}`);
   return parts.filter(Boolean).join("・");
@@ -55,6 +58,11 @@ function tickedNames(): string[] {
   return Array.from(
     document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]:checked'),
   ).map((box) => box.nextElementSibling?.textContent?.trim() || box.value);
+}
+
+// editsUnshared is whether the form holds a filed expense that nobody shares.
+export function editsUnshared(): boolean {
+  return $("unshared-note")?.classList.contains("hidden") === false;
 }
 
 export function linesShown(): boolean {
@@ -107,6 +115,7 @@ export function refreshOverview(): void {
       date: dateLabel(),
       people: byLine ? null : tickedNames(),
       ownAmounts: $("split-lock-note")?.classList.contains("hidden") === false,
+      unshared: editsUnshared(),
     });
   }
 

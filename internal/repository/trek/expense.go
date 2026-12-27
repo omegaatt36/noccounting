@@ -447,7 +447,7 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 		return r.updateKeepingPayers(ctx, itemID, e, row)
 	}
 
-	body, err := r.newBudgetItem(ctx, e)
+	body, err := r.editedBudgetItem(ctx, e, row)
 	if err != nil {
 		return err
 	}
@@ -455,10 +455,29 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	if body.Payers == nil {
 		body.Payers = &[]TrekPayer{}
 	}
-	body.Note = encodeNote(e.Method, row.noteText)
-	r.keepStoredAmount(&body, e, row.item)
 
 	return r.putBudgetItem(ctx, itemID, e, body, body.TotalPrice)
+}
+
+// editedBudgetItem is e as the update of row, with what e does not say kept: the
+// text of the note, an amount finer than whole units, and who shares it.
+func (r *tripRepo) editedBudgetItem(ctx context.Context, e *domain.Expense, row storedRow) (budgetItemRequest, error) {
+	edited := *e
+	if len(edited.ParticipantIDs) == 0 {
+		edited.ParticipantIDs = row.item.memberIDs()
+	}
+	body, err := r.newBudgetItem(ctx, &edited)
+	if err != nil {
+		return budgetItemRequest{}, err
+	}
+	body.Note = encodeNote(e.Method, row.noteText)
+	r.keepStoredAmount(&body, &edited, row.item)
+	// An empty array has TREK write the split anew, which also clears the number
+	// of people an expense nobody shares is planned for.
+	if len(edited.ParticipantIDs) == 0 {
+		body.MemberIDs = nil
+	}
+	return body, nil
 }
 
 // updateKeepingPayers edits an expense several people paid for. The payers and
@@ -476,12 +495,10 @@ func (r *tripRepo) updateKeepingPayers(ctx context.Context, itemID int64, e *dom
 	// an edit that does not write them.
 	unpaid := *e
 	unpaid.PaidByID = ""
-	body, err := r.newBudgetItem(ctx, &unpaid)
+	body, err := r.editedBudgetItem(ctx, &unpaid, row)
 	if err != nil {
 		return err
 	}
-	body.Note = encodeNote(e.Method, row.noteText)
-	r.keepStoredAmount(&body, e, row.item)
 	body.Payers, body.TotalPrice = nil, 0
 
 	return r.putBudgetItem(ctx, itemID, e, body, row.item.TotalPrice)
@@ -508,6 +525,11 @@ func (r *tripRepo) keepStoredAmount(body *budgetItemRequest, e *domain.Expense, 
 		}
 	}
 	if body.TicketJSON == "" {
+		return
+	}
+	// Shared by nobody, the stored lines are kept with whoever is on them.
+	if len(*body.MemberIDs) == 0 {
+		body.TicketJSON = ""
 		return
 	}
 	if ticket := storedTicket(e, stored, *body.MemberIDs); ticket != "" {

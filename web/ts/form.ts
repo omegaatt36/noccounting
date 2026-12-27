@@ -21,7 +21,7 @@ import {
   setMoreCategoriesExpanded,
 } from "./fields.js";
 import { resetLines, setupLines } from "./assign.js";
-import { setDetailsOpen, setupOverview, showScanPhoto } from "./overview.js";
+import { editsUnshared, setDetailsOpen, setupOverview, showScanPhoto } from "./overview.js";
 import { setupCameraButton } from "./camera.js";
 import { noteScannedDay, setupScanNotes } from "./scan-notes.js";
 import { hideFailedScan, offerFailedScan, setupFailedScan } from "./scan-failed.js";
@@ -70,10 +70,10 @@ function validatePrice(): boolean {
 }
 
 // An expense is shared between the people ticked, so with nobody ticked there is
-// nobody to owe anything.
+// nobody to owe anything. One stored that way may stay so.
 function validateParticipants(): boolean {
   const boxes = document.querySelectorAll<HTMLInputElement>('#participants input[name="participants"]');
-  const ok = boxes.length === 0 || Array.from(boxes).some((box) => box.checked);
+  const ok = boxes.length === 0 || editsUnshared() || Array.from(boxes).some((box) => box.checked);
   document.getElementById("participants-error")?.classList.toggle("hidden", ok);
   if (!ok) setDetailsOpen(true);
   return ok;

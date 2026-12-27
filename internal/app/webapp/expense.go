@@ -503,7 +503,8 @@ func (h *Handler) handleUpdateExpense(w http.ResponseWriter, r *http.Request) {
 	if !expense.SplitLocked || !fields.exchangeRate.IsZero() {
 		expense.ExchangeRate = fields.exchangeRate
 	}
-	if !expense.SplitLocked || len(fields.participants) > 0 {
+	// Nor are there people to post for an expense nobody shares.
+	if len(fields.participants) > 0 {
 		expense.ParticipantIDs = fields.participants
 	}
 	if paidBy != "" {

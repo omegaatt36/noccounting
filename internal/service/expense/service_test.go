@@ -890,15 +890,15 @@ func TestCreateExpense_DefaultsParticipantsToAllTripMembers(t *testing.T) {
 	}
 }
 
-func TestUpdateExpense_DefaultsParticipantsToAllTripMembers(t *testing.T) {
+func TestUpdateExpense_LeavesAnExpenseNobodySharesThatWay(t *testing.T) {
 	repo := &spyRepo{}
 	svc := NewService(repo, nil, nil)
 	e := &domain.Expense{Name: "dinner"}
 	if err := svc.UpdateExpense(context.Background(), testTrip, e); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.ParticipantIDs) != 1 || e.ParticipantIDs[0] != "8" {
-		t.Fatalf("participants = %v, want all trip members", e.ParticipantIDs)
+	if len(e.ParticipantIDs) != 0 {
+		t.Fatalf("participants = %v, want nobody", e.ParticipantIDs)
 	}
 }
 

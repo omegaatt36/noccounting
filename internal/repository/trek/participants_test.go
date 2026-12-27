@@ -256,3 +256,79 @@ func TestUpdateExpense_ALockedSplitRefusesWhatWouldMoveMoney(t *testing.T) {
 		})
 	}
 }
+
+// sharedByNobody is an expense TREK only counts toward the trip's total.
+func sharedByNobody() map[string]any {
+	return map[string]any{
+		"id": 42, "total_price": 1200.5, "currency": "JPY", "exchange_rate": 4.0, "expense_date": "2026-05-03",
+		"payers":      []any{payer(3, 1200.5)},
+		"members":     []any{},
+		"ticket_json": `{"items":[{"name":"刺身","price":"1000.5","parts":[3]},{"name":"お茶","price":"200","parts":[8]}]}`,
+	}
+}
+
+func TestUpdateExpense_AnExpenseNobodySharesStaysThatWay(t *testing.T) {
+	severalPaid := sharedByNobody()
+	severalPaid["payers"] = []any{payer(3, 1000), payer(8, 200.5)}
+	for name, row := range map[string]map[string]any{"paid by one": sharedByNobody(), "paid by two": severalPaid} {
+		t.Run(name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			stub.listing = listingOf(t, row)
+			repo := stub.repo(t, domain.CurrencyTWD, nil)
+			expense := readForEdit(t, repo)
+			if len(expense.ParticipantIDs) != 0 {
+				t.Fatalf("read as shared by %v, want nobody", expense.ParticipantIDs)
+			}
+			expense.Name = "居酒屋"
+
+			if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+				t.Fatalf("UpdateExpense() error = %v", err)
+			}
+
+			fields := body(t, oneUpdate(t, stub))
+			if fields["name"] != "居酒屋" {
+				t.Errorf("name = %v, want the new one", fields["name"])
+			}
+			for _, key := range []string{"member_ids", "members", "ticket_json"} {
+				if value, sent := fields[key]; sent {
+					t.Errorf("the update carried %s = %v, want it left as stored", key, value)
+				}
+			}
+		})
+	}
+}
+
+func TestUpdateExpense_AnExpenseNobodySharesCanBeShared(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.listing = listingOf(t, sharedByNobody())
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := readForEdit(t, repo)
+	expense.ParticipantIDs = []string{"3", "8"}
+
+	if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
+	}
+
+	if got := body(t, oneUpdate(t, stub))["member_ids"]; !reflect.DeepEqual(got, []any{float64(3), float64(8)}) {
+		t.Errorf("member_ids = %v, want the people chosen", got)
+	}
+}
+
+func TestUpdateExpense_PeopleAddedInTREKMeanwhileStay(t *testing.T) {
+	stub := newCreateStub(t)
+	stub.listing = listingOf(t, sharedByNobody())
+	repo := stub.repo(t, domain.CurrencyTWD, nil)
+	expense := readForEdit(t, repo)
+	expense.Name = "居酒屋"
+	shared := sharedByNobody()
+	shared["members"] = []any{member(3, nil), member(8, nil)}
+	stub.listing = listingOf(t, shared)
+
+	if err := repo.UpdateExpense(context.Background(), &expense); err != nil {
+		t.Fatalf("UpdateExpense() error = %v", err)
+	}
+
+	if got := body(t, oneUpdate(t, stub))["member_ids"]; !reflect.DeepEqual(got, []any{float64(3), float64(8)}) {
+		t.Errorf("member_ids = %v, want the people TREK has", got)
+	}
+}
