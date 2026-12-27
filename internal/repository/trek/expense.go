@@ -443,7 +443,7 @@ func (r *tripRepo) UpdateExpense(ctx context.Context, e *domain.Expense) error {
 	}
 	// Either side can be the newer one: e may have been read before the others
 	// were added in TREK, or before they were taken off.
-	if e.SeveralPayers || row.item.severalPayers() {
+	if e.SeveralPayers() || row.item.severalPayers() {
 		return r.updateKeepingPayers(ctx, itemID, e, row)
 	}
 
@@ -810,7 +810,7 @@ func (r *tripRepo) expenseFrom(ctx context.Context, item budgetItem) (readExpens
 			Category:       fromTrekCategory(item.Category),
 			Method:         method,
 			PaidByID:       trekUserID(payer),
-			SeveralPayers:  item.severalPayers(),
+			Payments:       item.payments(price, currency),
 			ShoppedAt:      shoppedAt,
 			ParticipantIDs: item.memberIDs(),
 			SplitLocked:    item.splitLocked(),
@@ -919,6 +919,33 @@ func (b budgetItem) payerID() int64 {
 
 func (b budgetItem) severalPayers() bool {
 	return len(b.payerIDs()) > 1
+}
+
+// payments are what each of several payers paid, in whole units that add up to
+// price. Rounded one by one they can miss it by a unit or so, which the largest
+// takes, where it shows least.
+func (b budgetItem) payments(price uint64, currency domain.Currency) []domain.Payment {
+	perUnit, known := minorUnitsFor(currency)
+	if !known || !b.severalPayers() {
+		return nil
+	}
+
+	payments := make([]domain.Payment, 0, len(b.Payers))
+	left := decimal.NewFromUint64(price)
+	largest := 0
+	for _, payer := range b.Payers {
+		if payer.UserID <= 0 {
+			continue
+		}
+		amount := decimal.NewFromFloat(payer.Amount).Mul(decimal.NewFromInt32(perUnit)).Round(0)
+		payments = append(payments, domain.Payment{UserID: trekUserID(payer.UserID), Amount: amount})
+		left = left.Sub(amount)
+		if amount.GreaterThan(payments[largest].Amount) {
+			largest = len(payments) - 1
+		}
+	}
+	payments[largest].Amount = payments[largest].Amount.Add(left)
+	return payments
 }
 
 func (b budgetItem) payerIDs() []int64 {

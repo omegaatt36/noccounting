@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -31,6 +32,48 @@ func paidByOne(id int64) map[string]any {
 	return row
 }
 
+func TestQueryExpenses_WhatEachOfSeveralPayersPaidAddsUpToThePrice(t *testing.T) {
+	tests := []struct {
+		name   string
+		total  float64
+		payers []any
+		want   []string
+	}{
+		{"whole amounts", 1200, []any{payer(3, 1000), payer(8, 200)}, []string{"3:1000", "8:200"}},
+		{"cents that round to the price", 1200.75, []any{payer(3, 800.5), payer(8, 400.25)}, []string{"3:801", "8:400"}},
+		{"cents that round past it", 1001, []any{payer(3, 200.5), payer(8, 800.5)}, []string{"3:201", "8:800"}},
+		{"cents that round short of it", 100, []any{payer(3, 33.34), payer(8, 33.33), payer(9, 33.33)}, []string{"3:34", "8:33", "9:33"}},
+		{"a refund to one of them", 800, []any{payer(3, -200), payer(8, 1000)}, []string{"3:-200", "8:1000"}},
+		{"one person", 1200, []any{payer(3, 1200)}, nil},
+		{"nobody", 1200, []any{}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newCreateStub(t)
+			row := paidByTwo()
+			row["total_price"], row["payers"] = tt.total, tt.payers
+			stub.listing = listingOf(t, row)
+
+			expense := readForEdit(t, stub.repo(t, domain.CurrencyTWD, nil))
+
+			var got []string
+			for _, payment := range expense.Payments {
+				got = append(got, payment.UserID+":"+payment.Amount.String())
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("payments = %v, want %v", got, tt.want)
+			}
+			sum := decimal.Zero
+			for _, payment := range expense.PaidBy() {
+				sum = sum.Add(payment.Amount)
+			}
+			if !sum.Equal(expense.PriceDecimal()) {
+				t.Errorf("the payments add up to %s, want the price %s", sum, expense.PriceDecimal())
+			}
+		})
+	}
+}
+
 // TREK keeps what an update leaves out, and works the total out from any payers
 // it is sent, so the whole body is checked.
 func TestUpdateExpense_SeveralPayersKeepWhatEachPaid(t *testing.T) {
@@ -38,7 +81,7 @@ func TestUpdateExpense_SeveralPayersKeepWhatEachPaid(t *testing.T) {
 	stub.listing = listingOf(t, paidByTwo())
 	repo := stub.repo(t, domain.CurrencyTWD, nil)
 	expense := readForEdit(t, repo)
-	if !expense.SeveralPayers || expense.PaidByID != "3" {
+	if !expense.SeveralPayers() || expense.PaidByID != "3" {
 		t.Fatalf("read %+v, want it marked as paid by several, 3 being the first", expense)
 	}
 	expense.Name = "居酒屋"
@@ -175,7 +218,7 @@ func TestUpdateExpense_ALockedSplitPaidByTwoIsRefusedAsALockedSplit(t *testing.T
 	stub.listing = listingOf(t, lockedSplit())
 	repo := stub.repo(t, domain.CurrencyTWD, &quotedRate{rate: decimal.RequireFromString("0.21")})
 	expense := readForEdit(t, repo)
-	if !expense.SplitLocked || !expense.SeveralPayers {
+	if !expense.SplitLocked || !expense.SeveralPayers() {
 		t.Fatalf("read %+v, want it both split by amounts and paid by several", expense)
 	}
 	expense.ParticipantIDs = []string{"8"}

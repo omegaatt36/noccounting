@@ -107,7 +107,9 @@ func aggregateDashboard(expenses []domain.Expense, names map[string]string, base
 		dateMap[day] = dateMap[day].Add(amount)
 
 		// Payers are told apart by id: two people can go by the same name.
-		payerMap[expense.PaidByID] = payerMap[expense.PaidByID].Add(amount)
+		for _, paid := range expense.PaidBy() {
+			payerMap[paid.UserID] = payerMap[paid.UserID].Add(expense.InBase(paid.Amount, base))
+		}
 	}
 
 	// ByCategory follows the domain's category order, the same as /today, so the donut and legend cannot disagree with it.

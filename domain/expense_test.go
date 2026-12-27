@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -80,6 +81,31 @@ func TestExpense_TotalInBase(t *testing.T) {
 			got := tt.expense.TotalInBase(tt.base)
 			if !got.Equal(tt.expected) {
 				t.Errorf("TotalInBase(%s) = %s, want %s", tt.base, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestExpense_PaidBy(t *testing.T) {
+	several := []domain.Payment{{UserID: "3", Amount: decimal.NewFromInt(1000)}, {UserID: "8", Amount: decimal.NewFromInt(200)}}
+	tests := []struct {
+		name    string
+		expense domain.Expense
+		several bool
+		want    []domain.Payment
+	}{
+		{"one person", domain.Expense{Price: 1200, PaidByID: "3"}, false, []domain.Payment{{UserID: "3", Amount: decimal.NewFromInt(1200)}}},
+		{"nobody", domain.Expense{Price: 1200}, false, []domain.Payment{{Amount: decimal.NewFromInt(1200)}}},
+		{"two people", domain.Expense{Price: 1200, PaidByID: "3", Payments: several}, true, several},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.expense.SeveralPayers(); got != tt.several {
+				t.Errorf("SeveralPayers() = %t, want %t", got, tt.several)
+			}
+			same := func(a, b domain.Payment) bool { return a.UserID == b.UserID && a.Amount.Equal(b.Amount) }
+			if got := tt.expense.PaidBy(); !slices.EqualFunc(got, tt.want, same) {
+				t.Errorf("PaidBy() = %v, want %v", got, tt.want)
 			}
 		})
 	}

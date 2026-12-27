@@ -26,10 +26,10 @@ type Expense struct {
 	Category     Category
 	Method       PaymentMethod
 	PaidByID     string // empty means no payer
-	// SeveralPayers marks an expense more than one person paid for, PaidByID
-	// being only the first. Its amount, currency and payer cannot change, since
-	// noccounting does not know how much of it each of them paid.
-	SeveralPayers bool
+	// Payments are what each person paid of an expense more than one person paid
+	// for, adding up to Price, PaidByID being the first of them. They are empty
+	// for any other expense, and can only be changed in the backend.
+	Payments []Payment
 	// Empty participants default to everyone on the trip, shared equally.
 	ParticipantIDs []string
 	// SplitLocked marks an expense several people owe amounts of their own on.
@@ -42,17 +42,43 @@ type Expense struct {
 	ReceiptItems []ReceiptItem
 }
 
+// Payment is what one person paid of an expense, in the expense's currency and
+// whole units like its price. It is negative for whoever got a refund.
+type Payment struct {
+	UserID string
+	Amount decimal.Decimal
+}
+
+// SeveralPayers marks an expense whose amount, currency and payer cannot be
+// changed here, since that would need a new amount for each of the payers.
+func (e *Expense) SeveralPayers() bool {
+	return len(e.Payments) > 1
+}
+
+// PaidBy is who paid how much of the price. An expense nobody paid has the whole
+// price under an empty id.
+func (e *Expense) PaidBy() []Payment {
+	if e.SeveralPayers() {
+		return e.Payments
+	}
+	return []Payment{{UserID: e.PaidByID, Amount: e.PriceDecimal()}}
+}
+
 func (e *Expense) PriceDecimal() decimal.Decimal {
 	return decimal.NewFromUint64(e.Price)
 }
 
-// A missing exchange rate leaves the amount at face value.
 func (e *Expense) TotalInBase(base Currency) decimal.Decimal {
-	price := e.PriceDecimal()
+	return e.InBase(e.PriceDecimal(), base)
+}
+
+// InBase converts a part of the expense's price. A missing exchange rate leaves
+// the amount at face value.
+func (e *Expense) InBase(amount decimal.Decimal, base Currency) decimal.Decimal {
 	if e.Currency != base && !e.ExchangeRate.IsZero() {
-		return price.Mul(e.ExchangeRate)
+		return amount.Mul(e.ExchangeRate)
 	}
-	return price
+	return amount
 }
 
 type Settlement struct {

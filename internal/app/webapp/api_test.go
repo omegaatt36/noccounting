@@ -757,6 +757,37 @@ func TestHandleDashboard_NamesPayersTheMappingDoesNotKnow(t *testing.T) {
 	}
 }
 
+func TestHandleExportCSV_WritesWhatEachOfSeveralPayersPaid(t *testing.T) {
+	alone := listedExpenses()[0]
+	nobody := listedExpenses()[2]
+	repo := &stubAccountingRepo{members: []domain.Member{{ID: "42", Name: "=Mei"}}, expenses: []domain.Expense{paidByTwo(), alone, nobody}}
+	handler, _ := devHandler(t, repo, twoTrips{})
+
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(get(t, handler.handleExportCSV, "/api/export/csv?range=all&trip_id=3").Body.String(), "\xef\xbb\xbf"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Whoever reads the file by position finds every older column where it was.
+	header := []string{"日期", "品名", "金額", "幣別", "分類", "付款方式", "付款人", "金額（TWD）", "各自付款"}
+	if !slices.Equal(rows[0], header) {
+		t.Errorf("header = %v, want %v", rows[0], header)
+	}
+	want := map[string][]string{
+		"居酒屋":  {"John、=Mei", "300", "John 800、=Mei 400"},
+		"現金拉麵": {"John", "1200", ""},
+		"沒標的":  {"", "50", ""},
+	}
+	if len(rows) != len(want)+1 {
+		t.Fatalf("rows = %v, want one for each expense", rows)
+	}
+	for _, row := range rows[1:] {
+		if got := row[6:]; !slices.Equal(got, want[row[1]]) {
+			t.Errorf("%s was paid %v, want %v", row[1], got, want[row[1]])
+		}
+	}
+}
+
 func TestHandleExportCSV_DefusesFormulasInText(t *testing.T) {
 	repo := &stubAccountingRepo{expenses: []domain.Expense{
 		{ID: "1", Name: `=HYPERLINK("http://evil.example","pay")`, Price: 100, Currency: domain.CurrencyTWD, Category: domain.CategoryFood, PaidByID: "8", ShoppedAt: time.Date(2026, 2, 22, 0, 0, 0, 0, time.UTC)},

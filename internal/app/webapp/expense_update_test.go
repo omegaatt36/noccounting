@@ -99,7 +99,7 @@ func TestHandleUpdateExpense_ALockedSplitKeepsWhatTheFormDoesNotPost(t *testing.
 
 func TestHandleUpdateExpense_SeveralPayersStayMarkedWhileTheRestChanges(t *testing.T) {
 	stored := storedExpense()
-	stored.SeveralPayers = true
+	stored.Payments = []domain.Payment{{UserID: "3", Amount: decimal.NewFromInt(600)}, {UserID: "8", Amount: decimal.NewFromInt(400)}}
 	repo := &stubAccountingRepo{expenses: []domain.Expense{stored}}
 	handler, _ := devHandler(t, repo, twoTrips{})
 
@@ -114,7 +114,7 @@ func TestHandleUpdateExpense_SeveralPayersStayMarkedWhileTheRestChanges(t *testi
 	if got.Name != "izakaya" || got.ExchangeRate.String() != "0.22" || !slices.Equal(got.ParticipantIDs, []string{"8"}) {
 		t.Errorf("updated = %+v, want the form's name, rate and people", got)
 	}
-	if !got.SeveralPayers || got.PaidByID != "3" || got.Price != 1000 {
+	if !got.SeveralPayers() || got.PaidByID != "3" || got.Price != 1000 {
 		t.Errorf("updated = %+v, want the payers and the amount as stored", got)
 	}
 }
