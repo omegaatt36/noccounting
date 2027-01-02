@@ -5,8 +5,8 @@ go 1.27
 require (
 	github.com/Oudwins/tailwind-merge-go v0.2.3
 	github.com/a-h/templ v0.3.1118
-	github.com/chromedp/cdproto v0.162.6
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.8
+	github.com/chromedp/chromedp v0.25.0
 	github.com/google/uuid v1.6.0
 	github.com/shopspring/decimal v1.6.0
 	github.com/stretchr/testify v1.12.1
